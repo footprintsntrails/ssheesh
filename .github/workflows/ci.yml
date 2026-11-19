@@ -1,46 +1,86 @@
 name: CI
 
+# SSHeesh 1.x on every push to main and every pull request: the shared crates, the app on Rune
+# in desktop/ (its window tests run without a screen) and clippy, on Linux, Windows and macOS.
+# Releases are built by release.yml from a tag.
+
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: Build and test
-    runs-on: ubuntu-24.04
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+          - name: Windows
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+    defaults:
+      run:
+        shell: bash
     steps:
+      # The fixtures keep the web views' own folder layout, which runs close to Windows' 260 characters.
+      - name: Let git write long paths
+        if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
+
       - uses: actions/checkout@v7
 
-      - name: Install Linux build libraries
+      - name: Install Linux libraries and a software Vulkan driver
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libdbus-1-dev pkg-config libvulkan1 mesa-vulkan-drivers tmux
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-
-      - uses: dtolnay/rust-toolchain@stable
+      # desktop/rust-toolchain.toml names the toolchain.
+      - name: Install Rust
+        working-directory: desktop
+        run: rustup toolchain install || rustup show
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            desktop -> ../target/desktop
 
-      - run: npm ci
+      - name: Make Rune with our fixes
+        run: sh scripts/vendor-rune.sh
 
-      - name: Type-check and build the interface
-        run: npm run build
+      - name: Check the desktop workspace against the shared one
+        if: runner.os == 'Linux'
+        run: sh scripts/check-desktop-workspace.sh
 
-      - name: Test the interface
-        run: npm test
+      - name: Test the terminal, the app state and the core
+        if: runner.os == 'Linux'
+        run: cargo test -p sshee-core -p sshee-term -p sshee-app
 
-      - name: Test the core
-        run: cargo test -p sshee-core
+      # Notifications and the tray, on each system's own API (D-Bus, WinRT, AppKit): no Rune,
+      # so it builds in the root workspace, and on every system.
+      - name: Test the notifications and the tray
+        run: cargo test -p sshee-desktop
 
-      - name: Build the app
-        run: cargo build -p ssheesh
+      - name: Test the app, its window without a screen
+        working-directory: desktop
+        run: cargo test --workspace
+
+      - name: Clippy
+        if: runner.os == 'Linux'
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cd desktop && cargo clippy --workspace --all-targets -- -D warnings

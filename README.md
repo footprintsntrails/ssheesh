@@ -7,7 +7,9 @@
 A free SSH client for your servers' terminals, files, containers and AI agents,<br>
 laid out like a browser. For macOS, Windows and Linux.
 
-[**Download 1.0**](https://github.com/footprintsntrails/ssheesh/releases/latest) · [Install](#install) · [What's new](CHANGELOG.md) · [Request a feature](https://github.com/footprintsntrails/ssheesh/issues/new/choose)
+[![Download the latest SSHeesh](https://img.shields.io/github/v/release/footprintsntrails/ssheesh?label=Download&color=4eba65&style=for-the-badge)](https://github.com/footprintsntrails/ssheesh/releases/latest)
+
+[Install](#install) · [What's new](CHANGELOG.md) · [Request a feature](https://github.com/footprintsntrails/ssheesh/issues/new/choose)
 
 </div>
 

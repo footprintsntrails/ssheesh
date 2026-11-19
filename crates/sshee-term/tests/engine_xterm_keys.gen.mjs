@@ -2,7 +2,7 @@
 // for a key, so `sshee-term`'s port (src/input.rs) can be checked against it byte for byte.
 //
 // It runs xterm.js's own keyboard code from node_modules (common/input/Keyboard.ts, compiled
-// here with the project's TypeScript), plus the few lines of its keydown and keypress handlers
+// here with TypeScript), plus the few lines of its keydown and keypress handlers
 // (browser/CoreBrowserTerminal.ts, `_keyDown`, `_keyPress`, `_isThirdLevelShift`) that decide
 // whether that result or the typed character goes out. Those lines are copied below with the
 // parts that need a browser (composition, screen reader, scrolling) left out.
@@ -10,7 +10,11 @@
 // xterm.js is MIT licensed: Copyright (c) 2017-2019, The xterm.js authors; Copyright (c)
 // 2014-2016, SourceLair Private Company; Copyright (c) 2012-2013, Christopher Jeffrey.
 //
-// Run from the repository root:  node crates/sshee-term/tests/engine_xterm_keys.gen.mjs
+// Run from the repository root, with xterm.js and TypeScript in node_modules there (the versions
+// 0.10 had; npm wants a package.json, so a throwaway one, gone again after):
+//   echo '{}' > package.json && npm install --no-save --no-package-lock @xterm/xterm@6.0.0 typescript@5.9.3
+//   node crates/sshee-term/tests/engine_xterm_keys.gen.mjs
+//   rm -rf package.json node_modules
 //
 // Each row: [key, code, mods, platform, appCursor, sent, action, text]
 //   key, code  as a browser's KeyboardEvent has them ("a", "KeyA"; "ArrowUp", "ArrowUp")

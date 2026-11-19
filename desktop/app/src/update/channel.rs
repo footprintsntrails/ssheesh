@@ -10,16 +10,16 @@
 //! - **Rc** (release candidates): the same in the `channel-rc` release.
 //!
 //! Releases are signed with the release key, the one 0.10 already trusts. Only its public
-//! half is here, as `src-tauri/tauri.conf.json` keeps it (`plugins.updater.pubkey`); a test
-//! below keeps the two the same.
+//! half is here, as 0.10's `tauri.conf.json` keeps it (`plugins.updater.pubkey`); a test below
+//! keeps the two the same, against 0.10.14's copy in `fixtures/tauri-0.10.14.conf.json`.
 
 use sshee_app::canary::Channel;
 
-/// Kept in `update.rs`, where `.github/workflows/canary.yml` says to put it.
+/// Kept in `update.rs`, beside how the canary key was to be made.
 pub use super::CANARY_PUBLIC_KEY;
 
 /// The release key's public half (minisign key B239B8BC1DA9D744), as 0.10's
-/// `src-tauri/tauri.conf.json` has it: public, already in every 0.10 there is.
+/// `tauri.conf.json` has it: public, already in every 0.10 there is.
 pub const RELEASE_PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIyMzlCOEJDMURBOUQ3NDQKUldSRTE2a2R2TGc1c3Z6V3NjSDk1QlVTM01qZ2tRdyswMStJUlVteE9FRzBtSjloQVlQWUZ0WUwK";
 
 /// The name `update-v1.json` is signed under (its signature's `file:`).
@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn the_release_key_is_the_one_0_10_trusts() {
-        let conf: serde_json::Value = serde_json::from_str(include_str!("../../../../src-tauri/tauri.conf.json")).unwrap();
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/tauri-0.10.14.conf.json")).unwrap();
         assert_eq!(conf["plugins"]["updater"]["pubkey"].as_str(), Some(RELEASE_PUBLIC_KEY));
         assert!(verify::public_key(RELEASE_PUBLIC_KEY).is_some());
     }

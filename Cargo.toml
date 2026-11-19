@@ -1,6 +1,7 @@
 [workspace]
-members = ["src-tauri", "crates/sshee-core", "crates/sshee-term", "crates/sshee-app", "crates/sshee-desktop"]
-# SSHeesh 1.0 on Rune: a workspace of its own, so Rune's patched crates never reach src-tauri.
+members = ["crates/sshee-core", "crates/sshee-term", "crates/sshee-app", "crates/sshee-desktop"]
+# The shared crates, tested here. SSHeesh 1.0 on Rune is a workspace of its own (desktop/), as
+# `[patch]` only works from a workspace root.
 exclude = ["desktop"]
 resolver = "2"
 

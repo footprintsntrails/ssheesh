@@ -1,5 +1,5 @@
-//! Shared by the `model_*` tests: the fixtures `fixtures/gen/model_fixtures.gen.ts` made
-//! from 0.10's own stores, turned into what the web view would hold.
+//! Shared by the `model_*` tests: the fixtures 0.10.14's own stores made (their maker,
+//! `fixtures/gen/model_fixtures.gen.ts`, is in git at tag v1.0.0), turned into what the web view would hold.
 
 #![allow(dead_code)]
 

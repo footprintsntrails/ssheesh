@@ -34,7 +34,7 @@ usage:
   ssheesh-release check --version V --repo OWNER/NAME --tag TAG --dir DIR
                         [--platforms ...] [--key PUBLIC_KEY_BASE64]";
 
-/// The release key's public half, as 0.10's `src-tauri/tauri.conf.json` has it.
+/// The release key's public half, as 0.10's `tauri.conf.json` has it.
 pub const RELEASE_PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIyMzlCOEJDMURBOUQ3NDQKUldSRTE2a2R2TGc1c3Z6V3NjSDk1QlVTM01qZ2tRdyswMStJUlVteE9FRzBtSjloQVlQWUZ0WUwK";
 
 /// The arguments, as `--name value` pairs and the rest.

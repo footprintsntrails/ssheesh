@@ -96,7 +96,7 @@ pub fn route(id: &str, token: Option<String>) -> Option<Event> {
 }
 
 /// The app's icon at 32 points, for a tray that draws pixels (Windows, Linux).
-pub const ICON_PNG: &[u8] = include_bytes!("../../../src-tauri/icons/32x32.png");
+pub const ICON_PNG: &[u8] = include_bytes!("../icons/32x32.png");
 
 /// A PNG's pixels as straight RGBA rows: `(width, height, bytes)`.
 pub fn rgba(png_bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {

@@ -64,7 +64,8 @@ use swap::Places;
 
 /// The canary key's public half, as `tauri signer generate` prints it (base64, one line; the
 /// `.key.pub` file). Its private half is the repository secret `CANARY_SIGNING_KEY`, with its
-/// password in `CANARY_SIGNING_KEY_PASSWORD` (how to make them: .github/workflows/canary.yml).
+/// password in `CANARY_SIGNING_KEY_PASSWORD` (how they were to be made: `.github/workflows/canary.yml`
+/// at tag v1.1.3, from when test builds had a workflow of their own).
 /// Never the release key (`channel::RELEASE_PUBLIC_KEY`). Empty until the owner makes the key:
 /// with no key no test build is installed, and a newer one is only offered for download.
 pub const CANARY_PUBLIC_KEY: &str = "";

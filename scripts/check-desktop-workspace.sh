@@ -1,5 +1,5 @@
 #!/bin/sh
-# Keeps the 1.0 workspace (desktop/) in step with the root one (src-tauri and the shared crates).
+# Keeps the 1.0 workspace (desktop/) in step with the root one (the shared crates).
 # Run in CI and before every Rune bump:
 #
 #   scripts/check-desktop-workspace.sh
@@ -8,8 +8,8 @@
 #    each from that same rev. A dependency's [patch] doesn't reach the
 #    app that builds it, so a patch Rune adds and we miss builds the stock crate without a word.
 # 2. saturating-time is 0.6.0 or later in both lock files (before it, Tor hung at 15% on Windows).
-# 3. Crates both lock files have resolve to the same version, so sshee-core runs on the same
-#    crates under 1.0 as in the app 0.10 ships.
+# 3. Crates both lock files have resolve to the same version, so the shared crates' tests in the
+#    root workspace run on the same crates 1.0 ships with.
 # 4. The bundled fonts are the files desktop/sshee-ui/fonts/SOURCES.md lists.
 # 5. Rune's own crate is ours patched: desktop/Cargo.toml takes `rune` from desktop/vendor/rune,
 #    and that copy is exactly what scripts/vendor-rune.sh makes from the pinned rev and

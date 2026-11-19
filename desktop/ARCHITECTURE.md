@@ -1,7 +1,8 @@
 # SSHeesh 1.0 on Rune: how the window is built
 
 For whoever builds the next screen. `desktop/` is 1.0's own Cargo workspace (Rune and its
-patched crates stay out of the 0.10 app in the root workspace); build and test from inside it.
+patched crates stay out of the root workspace, which holds the shared crates); build and test
+from inside it.
 
 ## The crates
 
@@ -232,7 +233,7 @@ channel's manifest (`sshee_app::canary::Channel::choose`, from Settings → Upda
   (`update::CANARY_PUBLIC_KEY`, never the release key);
 - releases: `update-v1.json` in the `channel-stable` release (`channel-rc` for a release
   candidate), signed with its archives by the release key 0.10 trusts
-  (`update::channel::RELEASE_PUBLIC_KEY`, the public half in `src-tauri/tauri.conf.json`). The
+  (`update::channel::RELEASE_PUBLIC_KEY`, the public half as 0.10's `tauri.conf.json` has it). The
   manifest's signature names the file and its version; versions compare by semver, never
   down unless this version is listed as pulled. Never `releases/latest`: that's 0.10's.
 

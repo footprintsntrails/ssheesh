@@ -1,6 +1,7 @@
 //! The model against 0.10's own stores: defaults, a workspace in daily use, and stores left
 //! by 0.3.5 to 0.7.3 next to what 0.10.14's code made of them. The fixtures come from the TS
-//! code itself (`fixtures/gen/model_fixtures.gen.ts`).
+//! code itself: `crates/sshee-app/tests/fixtures/gen/model_fixtures.gen.ts`, run on 0.10.14's
+//! `src/lib`. 0.10 is finished, so they never change; the maker is in git at tag v1.0.0.
 
 mod model_support;
 

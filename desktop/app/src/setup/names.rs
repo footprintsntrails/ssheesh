@@ -151,8 +151,9 @@ mod tests {
     fn the_names_are_0_10s() {
         assert_eq!(PRODUCT_KEY, format!(r"Software\{PUBLISHER}\{PRODUCT}"));
         assert!(UNINSTALL_KEY.ends_with(r"\Uninstall\SSHeesh"));
-        // The same as in 0.10's tauri.conf.json, which the NSIS installer was made from.
-        let conf: serde_json::Value = serde_json::from_str(include_str!("../../../../src-tauri/tauri.conf.json")).unwrap();
+        // The same as in 0.10's tauri.conf.json, which the NSIS installer was made from (a copy of
+        // 0.10.14's, the last 0.10, in fixtures/).
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/tauri-0.10.14.conf.json")).unwrap();
         assert_eq!(conf["productName"], PRODUCT);
         assert_eq!(conf["bundle"]["publisher"], PUBLISHER);
         assert_eq!(conf["identifier"], APP_ID);

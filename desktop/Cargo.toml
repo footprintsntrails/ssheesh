@@ -1,7 +1,7 @@
 # SSHeesh 1.0's own workspace: the program on Rune and its screen layer. It's a workspace of its
-# own because `[patch]` only works from a workspace root, and Rune's patched crates must not
-# reach the 0.10 app (src-tauri) in the root workspace. sshee-core and sshee-term stay there and
-# are path dependencies. Build with `cargo build` here; the target folder is ../target/desktop
+# own because `[patch]` only works from a workspace root, so Rune's patched crates stay out of
+# the root workspace, where the shared crates (sshee-core, sshee-term, sshee-app, sshee-desktop)
+# are tested. They are path dependencies here. Build with `cargo build` here; the target folder is ../target/desktop
 # (.cargo/config.toml). scripts/check-desktop-workspace.sh keeps the two workspaces in step.
 [workspace]
 members = ["sshee-ui", "proto", "app", "release", "media"]

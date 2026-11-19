@@ -5,7 +5,7 @@
 //! Two keys, never mixed (`channel.rs`): test builds are signed with the canary key of their
 //! own, so a test build's signature can't make 0.10 or a release install anything; releases
 //! (`update-v1.json` and what it names) with the release key 0.10 already trusts, whose public
-//! half is in `src-tauri/tauri.conf.json`.
+//! half is in 0.10's `tauri.conf.json` (`fixtures/tauri-0.10.14.conf.json`).
 //!
 //! A signature is read as `tauri signer` writes it (base64 of minisign's lines, the `.sig`
 //! file) or as minisign itself does (the lines as they are, a `.minisig` file).

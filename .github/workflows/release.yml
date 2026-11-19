@@ -15,20 +15,11 @@
 # program is renamed ssheesh / ssheesh.exe here.
 #
 # Runs when a 1.x tag is pushed (git tag v1.0.0 && git push origin v1.0.0), or by hand from the
-# Actions tab (Run workflow) with one of three actions:
+# Actions tab (Run workflow) for a tag that already exists: build, sign and publish its release.
 #
-#   release                 build, sign and publish the tag's release (what a tag push does)
-#   move-0.10-users         publish latest.json for 0.10 in an already published release and make
-#                           it GitHub's "latest": 0.10.x then offer the update as usual
-#   stop-moving-0.10-users  the stop switch (plan §6.8): make the 0.10 release named in
-#                           `stop_to` (v0.10.14) "latest" again, so 0.10.x read its own untouched
-#                           latest.json and no longer see 1.x. 1.x itself isn't affected: it
-#                           reads update-v1.json from the `channel-stable` release
-#
-# How 0.10.x reach 1.x: 0.10's updater reads releases/latest/download/latest.json. A release
-# of a stable version carries latest.json and becomes "latest" (`move_0_10_users`, on by
-# default and always on for a tag push), so 0.10.x see "update available → Restart to update"
-# as with any update:
+# How a 0.10.x that hasn't updated yet reaches 1.x: 0.10's updater reads
+# releases/latest/download/latest.json. Every stable release carries latest.json and becomes
+# "latest", so 0.10.x see "update available → Restart to update" as with any update:
 #   - installed on Windows: it runs SSHeesh_<v>_x64-setup.exe /P /UPDATE /R, which is 1.x itself
 #     as its installer (desktop/app/src/setup.rs): 1.x takes 0.10's place, 0.10 stays in
 #     `previous\` for 30 days;
@@ -65,21 +56,6 @@ on:
       tag:
         description: "The tag, for example v1.0.0 (it must already exist)"
         required: true
-      action:
-        description: "What to do"
-        type: choice
-        options: [release, move-0.10-users, stop-moving-0.10-users]
-        default: release
-      move_0_10_users:
-        description: "With release: publish latest.json and make this release GitHub's latest, so 0.10.x update to it. Off: the release is published and 0.10.x stay where they are"
-        type: boolean
-        default: true
-      platforms_0_10:
-        description: "Whose 0.10 moves: windows, macos (Apple silicon), linux, comma separated"
-        default: "windows,macos,linux"
-      stop_to:
-        description: "With stop-moving-0.10-users: the 0.10 release to make latest again"
-        default: "v0.10.14"
 
 permissions:
   contents: read
@@ -107,21 +83,16 @@ jobs:
           EVENT: ${{ github.event_name }}
           PUSHED: ${{ github.ref_name }}
           IN_TAG: ${{ inputs.tag }}
-          IN_ACTION: ${{ inputs.action }}
-          IN_MOVE: ${{ inputs.move_0_10_users }}
-          IN_PLATFORMS: ${{ inputs.platforms_0_10 }}
         run: |
           if [ "$EVENT" = "push" ]; then
-            tag="$PUSHED"; action=release; move=true; platforms="windows,macos,linux"
+            tag="$PUSHED"
           else
-            tag="$IN_TAG"; action="$IN_ACTION"; move="$IN_MOVE"; platforms="$IN_PLATFORMS"
+            tag="$IN_TAG"
           fi
+          action=release; move=true; platforms="windows,macos,linux"
           version="${tag#v}"
           if ! printf '%s' "$version" | grep -Eq '^1\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'; then
             echo "::error::$tag isn't a 1.x release tag (v1.2.3 or v1.2.3-rc.4)"; exit 1
-          fi
-          if ! printf '%s' "$platforms" | grep -Eq '^[a-z, -]*$'; then
-            echo "::error::platforms_0_10: only windows, macos, linux"; exit 1
           fi
           case "$version" in
             *-rc.*) prerelease=true; channel=channel-rc; move=false ;;
@@ -137,7 +108,6 @@ jobs:
   tool:
     name: Release tool
     needs: prepare
-    if: needs.prepare.outputs.action != 'stop-moving-0.10-users'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -163,7 +133,6 @@ jobs:
   build:
     name: Build (${{ matrix.name }})
     needs: prepare
-    if: needs.prepare.outputs.action == 'release'
     strategy:
       fail-fast: true
       matrix:
@@ -204,7 +173,7 @@ jobs:
         run: sh scripts/vendor-rune.sh
 
       # The version is the tag's: desktop/app/Cargo.toml says 1.0.0-canary between releases
-      # (canary.yml's test builds count on it), so the release puts its own in, and Cargo.lock's
+      # (builds made here and in CI aren't releases), so the release puts its own in, and Cargo.lock's
       # entry with it so the build stays --locked.
       - name: Put the version in
         env:
@@ -507,9 +476,8 @@ jobs:
           PLATFORMS: ${{ needs.prepare.outputs.platforms }}
         run: tool/ssheesh-release check --version "$VERSION" --repo "$GH_REPO" --tag "$TAG" --dir up --platforms "$PLATFORMS"
 
-      # "latest" is always said outright (plan §6.7.1): a stable release that moves 0.10 becomes
-      # GitHub's latest with its latest.json; otherwise it stays beside the latest, and latest.json
-      # is kept as this run's artifact (move-0.10-users makes it again from the release's files).
+      # "latest" is always said outright (plan §6.7.1): a stable release becomes GitHub's latest
+      # with its latest.json; a release candidate stays beside it.
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -575,69 +543,3 @@ jobs:
             same "$base/latest/download/latest.json" up/latest.json
             echo "0.10.x now see $(jq -r .version up/latest.json)"
           fi
-
-  # Moves 0.10 users later, for a release published with move_0_10_users off: latest.json from
-  # the release's own files and signatures, checked, then the release becomes GitHub's latest.
-  move:
-    name: Move 0.10 users
-    needs: [prepare, tool]
-    if: needs.prepare.outputs.action == 'move-0.10-users' && needs.prepare.outputs.prerelease != 'true'
-    runs-on: ubuntu-24.04
-    environment: release
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: release-tool
-          path: tool
-      - name: latest.json from the release's files, checked, then latest
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          PLATFORMS: ${{ needs.prepare.outputs.platforms }}
-        run: |
-          set -e
-          chmod +x tool/ssheesh-release
-          gh release download "$TAG" --dir up
-          printf 'SSHeesh %s' "$VERSION" > notes.txt
-          # The manifests are written afresh; the release's own update-v1.json and its
-          # signature are then put back as published, and both are checked.
-          tool/ssheesh-release manifests --version "$VERSION" --repo "$GH_REPO" --tag "$TAG" --dir up --platforms "$PLATFORMS" --notes notes.txt
-          gh release download "$TAG" --pattern 'update-v1.json*' --dir up --clobber
-          tool/ssheesh-release check --version "$VERSION" --repo "$GH_REPO" --tag "$TAG" --dir up --platforms "$PLATFORMS"
-          gh release upload "$TAG" up/latest.json --clobber
-          gh release edit "$TAG" --latest
-          for i in 1 2 3 4 5 6; do curl -fsSL "https://github.com/$GH_REPO/releases/latest/download/latest.json" | cmp -s - up/latest.json && break; sleep 10; done
-          curl -fsSL "https://github.com/$GH_REPO/releases/latest/download/latest.json" | cmp - up/latest.json
-          echo "0.10.x now see $VERSION"
-
-  # The stop switch: 0.10's own release becomes "latest" again, with its untouched latest.json.
-  stop:
-    name: Stop moving 0.10 users
-    needs: prepare
-    if: needs.prepare.outputs.action == 'stop-moving-0.10-users'
-    runs-on: ubuntu-24.04
-    environment: release
-    permissions:
-      contents: write
-    steps:
-      - name: Make the 0.10 release latest again
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          STOP_TO: ${{ inputs.stop_to }}
-        run: |
-          set -e
-          case "$STOP_TO" in v0.*) ;; *) echo "::error::$STOP_TO isn't a 0.x release"; exit 1 ;; esac
-          gh release view "$STOP_TO" --json assets --jq '.assets[].name' | grep -qx latest.json \
-            || { echo "::error::$STOP_TO has no latest.json"; exit 1; }
-          gh release edit "$STOP_TO" --latest
-          for i in 1 2 3 4 5 6; do
-            version=$(curl -fsSL "https://github.com/$GH_REPO/releases/latest/download/latest.json" | jq -r .version)
-            case "$version" in 0.*) echo "0.10.x now see $version"; exit 0 ;; esac
-            sleep 10
-          done
-          echo "::error::latest.json still says $version"; exit 1
