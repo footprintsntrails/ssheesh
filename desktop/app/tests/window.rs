@@ -199,7 +199,7 @@ fn the_demo_is_the_designs_scene_in_both_appearances() {
         }
         // (On Windows the window sits inside the frame Rune draws, so the path has more in front.)
         let waits = run.element("waits").map(|e| e["path"].as_str().unwrap().to_owned()).unwrap_or_default();
-        assert!(waits.ends_with("window/body/rail/server-4/waits"), "{theme}: the dot is at {waits:?}");
+        assert!(waits.contains("window/body/rail/") && waits.ends_with("/rail-servers/server-4/waits"), "{theme}: the dot is at {waits:?}");
         for name in ["Main menu", "Search", "Add a server", "Security check", "Tor", "Settings", "New tab", "Hide sidebar"] {
             assert!(run.tree_text.contains(&format!("\"{name}\"")), "{theme}: nothing is named {name}");
         }
@@ -981,16 +981,19 @@ fn files_lists_opens_and_asks_in_both_appearances() {
 }
 
 #[test]
-fn return_on_the_delete_question_deletes_nothing() {
-    // Delete asks; Return then means Cancel: the question goes, and the file stays.
-    let script = json!([
+fn return_on_the_delete_question_deletes_and_escape_doesnt() {
+    // Delete asks; Return is the yes, as in Windows, and Escape the no.
+    let script = |answer: &str| json!([
         { "t": 0.3, "type": "tap", "key": "tab-2" },
         { "t": 0.8, "type": "tap", "x": 300.0, "y": 231.0 },
         press(1.0, "Delete", false, false, false),
-        press(1.5, "Enter", false, false, false),
+        press(1.5, answer, false, false, false),
         { "t": 2.2, "type": "mark", "name": "end" }
     ]);
-    let Some(run) = self::run("files-delete-return", &["--demo"], Some(script)) else { return };
+    let Some(run) = self::run("files-delete-return", &["--demo"], Some(script("Enter"))) else { return };
+    assert!(run.element("files-question").is_none(), "the question is still open");
+    assert!(run.tree_text.contains("7 items, 4 hidden"), "deploy.sh wasn't deleted");
+    let Some(run) = self::run("files-delete-escape", &["--demo"], Some(script("Escape"))) else { return };
     assert!(run.element("files-question").is_none(), "the question is still open");
     assert!(run.tree_text.contains("deploy.sh"), "deploy.sh was deleted");
     assert!(!run.tree_text.contains("Deleting"), "a delete started");
@@ -1063,7 +1066,7 @@ fn files_move_by_dragging_rename_and_upload() {
     let drag = |up: bool| {
         let mut e = vec![
             files.clone(),
-            json!({ "t": 0.8, "type": "down", "x": 300.0, "y": 231.0 }),
+            json!({ "t": 0.8, "type": "down", "x": 110.0, "y": 231.0 }),
             json!({ "t": 0.9, "type": "move", "x": 310.0, "y": 210.0 }),
             json!({ "t": 1.0, "type": "move", "x": 320.0, "y": 180.0 }),
         ];
@@ -1147,7 +1150,7 @@ fn rows_dragged_onto_the_path_out_of_the_window_or_dropped_from_outside() {
     let onto_path = |up: bool| {
         let mut e = vec![
             files.clone(),
-            json!({ "t": 0.8, "type": "down", "x": 300.0, "y": 231.0 }),
+            json!({ "t": 0.8, "type": "down", "x": 110.0, "y": 231.0 }),
             json!({ "t": 0.9, "type": "move", "x": 310.0, "y": 200.0 }),
             json!({ "t": 1.0, "type": "move", "key": "crumb-1" }),
         ];
@@ -1169,7 +1172,7 @@ fn rows_dragged_onto_the_path_out_of_the_window_or_dropped_from_outside() {
     let out = |up: bool| {
         let mut e = vec![
             files.clone(),
-            json!({ "t": 0.8, "type": "down", "x": 300.0, "y": 231.0 }),
+            json!({ "t": 0.8, "type": "down", "x": 110.0, "y": 231.0 }),
             json!({ "t": 0.9, "type": "move", "x": 700.0, "y": 300.0 }),
             json!({ "t": 1.0, "type": "move", "x": 1400.0, "y": 300.0 }),
         ];
@@ -1318,7 +1321,7 @@ fn toasts_stack_in_the_corner_in_both_appearances() {
     let script = || {
         json!([
             tap(0.3, "tab-2"),
-            { "t": 0.8, "type": "down", "x": 300.0, "y": 231.0 },
+            { "t": 0.8, "type": "down", "x": 110.0, "y": 231.0 },
             { "t": 0.9, "type": "move", "x": 310.0, "y": 210.0 },
             { "t": 1.0, "type": "move", "x": 320.0, "y": 180.0 },
             { "t": 1.2, "type": "up", "x": 320.0, "y": 180.0 },

@@ -16,12 +16,13 @@ use std::time::Duration;
 
 use rune::Tx;
 use sshee_app::agents::AgentKind;
+use sshee_app::dropped::{typed_quote, ShellKind};
 use sshee_app::prompts::{self, HostKey};
 use sshee_term::links::{resolve_path, LinkKind};
 use sshee_term::osc::Progress;
 use sshee_term::present::Link;
 
-use super::overlays::{Ask, Looked, Note, Reply, Wish};
+use super::overlays::{Ask, Looked, Note, Picture, Reply, Wish};
 use super::pane::TermPane;
 use super::LinkStatus;
 
@@ -42,6 +43,8 @@ pub enum Step {
     PaneInfo { ticket: u64, info: Option<(bool, String)> },
     /// The agents the server has.
     Agents(Option<Vec<String>>),
+    /// Where a pasted picture is on the server, or why it isn't.
+    Picture(Result<String, String>),
     /// The shell's folder, as tmux knows it, for what starts here (`Launch`).
     Folder { ticket: u64, cwd: Option<String> },
 }
@@ -76,9 +79,14 @@ enum Launch {
     Upload,
 }
 
+/// How long a pasted picture may take to reach the server (seconds).
+const PICTURE_WAIT: f64 = 600.0;
+
 /// A pane's session state.
 #[derive(Default)]
 pub struct Session {
+    /// A pasted picture is on its way; given up on then (pane clock).
+    picture_out: Option<f64>,
     /// When the status last changed (pane clock).
     since: f64,
     /// "Back online" shows until then; `true`: the shell in tmux is where it was.
@@ -466,6 +474,7 @@ impl TermPane {
     fn followed_failed(&mut self, note: String, tx: &mut Tx) {
         let Some(f) = self.over.session.following.take() else { return };
         self.end_looking_note(&f);
+        let note = self.masked(note);
         self.say_for(&note, 4.0, tx);
     }
 
@@ -526,9 +535,73 @@ impl TermPane {
                 let found = found.unwrap_or_default();
                 self.over.session.agents = Some(AgentKind::ALL.into_iter().filter(|a| found.iter().any(|f| f == a.command())).collect());
             }
+            Step::Picture(sent) => self.picture_came(sent, tx),
             _ => {}
         }
         tx.instant();
+    }
+
+    // ---- a pasted picture
+
+    /// A picture pasted into a server's terminal goes to the server; its path is pasted once
+    /// it's there (an agent opens a picture by its path).
+    pub(crate) fn send_picture(&mut self, png: &[u8], tx: &mut Tx) {
+        // One at a time: a paste key held down repeats, and each would send another copy.
+        if self.over.session.picture_out.is_some_and(|until| self.clock < until) {
+            return;
+        }
+        if !self.takes_paths() {
+            return self.say_for(prompts::PICTURE_NOWHERE, 4.0, tx);
+        }
+        self.note_active();
+        let sent = |reply| match reply {
+            Some(Reply::Picture(sent)) => sent,
+            _ => Err("the server couldn't be asked".to_owned()),
+        };
+        // Said first: a replay answers at once.
+        self.over.session.picture_out = Some(self.clock + PICTURE_WAIT);
+        self.say_for(prompts::PICTURE_SENDING, PICTURE_WAIT, tx);
+        if !self.ask(Ask::Picture(Picture(png.to_vec())), move |reply| Note::Session(Step::Picture(sent(reply)))) {
+            self.over.session.picture_out = None;
+            self.say_for(prompts::PICTURE_NOWHERE, 4.0, tx);
+        }
+    }
+
+    fn picture_came(&mut self, sent: Result<String, String>, tx: &mut Tx) {
+        self.over.session.picture_out = None;
+        match sent {
+            // Connected, and not at a password prompt, as when it left: else the path is only
+            // said.
+            Ok(path) => match typed_quote(&path, ShellKind::Posix).filter(|_| self.takes_paths()) {
+                Some(quoted) => {
+                    let plain = path.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c));
+                    self.paste_text(&format!("{} ", if plain { &path } else { &quoted }), tx);
+                    self.say_for(prompts::PICTURE_SENT, 2.0, tx);
+                }
+                None => self.say_for(prompts::PICTURE_WAITS, 8.0, tx),
+            },
+            Err(why) => {
+                // ssh's own words name the server.
+                let why = self.masked(why);
+                self.say_for(&prompts::picture_failed(&why), 6.0, tx);
+            }
+        }
+    }
+
+    /// Words from outside the terminal, as its screen would show them while streaming.
+    fn masked(&self, words: String) -> String {
+        let view = self.view.borrow();
+        let look = view.look();
+        if look.streaming {
+            look.names.mask_text(&words)
+        } else {
+            words
+        }
+    }
+
+    /// A path may be pasted: the terminal is connected, and ssh isn't asking for a password.
+    fn takes_paths(&self) -> bool {
+        matches!(self.status, LinkStatus::Connected { .. }) && self.link.password_prompt().is_none()
     }
 
     // ---- starting something here

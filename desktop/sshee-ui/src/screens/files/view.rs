@@ -127,6 +127,24 @@ pub struct Dragging {
     folder: bool,
 }
 
+/// A press in the list that may become a frame drawn over the rows to select them, as in
+/// Windows: on the empty space, or on a row that isn't selected, past its name. (A press on a
+/// name, or on a selected row, drags the files.)
+struct Band {
+    /// Where it began and where the pointer is, from the first row's top-left.
+    from: [f32; 2],
+    to: [f32; 2],
+    /// What was selected when it began and stays (Ctrl or Shift held).
+    kept: Vec<String>,
+    /// Ctrl: the rows are turned over.
+    toggle: bool,
+    /// It travelled far enough to be a frame: letting go is no click.
+    on: bool,
+}
+
+/// How far past a name's end a press still takes hold of it.
+const NAME_SLOP: f32 = 8.0;
+
 /// How far the pointer travels before a press on a row is a drag.
 const DRAG_FROM: f32 = 6.0;
 
@@ -168,6 +186,15 @@ pub struct Ui {
     dragging: Option<Dragging>,
     /// The folder row files from another app are dragged over (`super::dropped` into it).
     drop_row: Option<usize>,
+    /// The frame selecting rows, or a press that may become one.
+    band: Option<Band>,
+    /// The press being let go was a frame: the click that comes with it does nothing.
+    banded: bool,
+    /// The press on a row began on its files (a drag of them), not past the name.
+    may_drag: bool,
+    /// Where the rows and the part of the list on screen were last drawn, in the window.
+    rows_at: rune::Live<[f32; 4]>,
+    list_at: rune::Live<[f32; 4]>,
     /// The bookmarks are open.
     places: bool,
     /// Their right-click menu, where it opened and the row it opened on.
@@ -216,6 +243,11 @@ impl Default for Ui {
             confirm: None,
             dragging: None,
             drop_row: None,
+            band: None,
+            banded: false,
+            may_drag: false,
+            rows_at: rune::Live::new([0.0; 4]),
+            list_at: rune::Live::new([0.0; 4]),
             places: false,
             place_menu: None,
             last_menu_at: [0.0, 0.0],
@@ -248,6 +280,7 @@ impl Ui {
         self.naming = None;
         self.menu = None;
         self.dragging = None;
+        self.band = None;
         self.path_edit = None;
     }
 
@@ -490,12 +523,26 @@ fn ui(s: &mut Shell, tab: TabId) -> Option<&mut Ui> {
 /// The names an action on `clicked` is for: the selection when it's part of it, else itself.
 fn targets(s: &Shell, tab: TabId, clicked: &str) -> Vec<String> {
     let Some(state) = s.screens.files.get(&tab) else { return Vec::new() };
-    let selected = state.browser.selected();
+    // Not what the filter hides, though it stays picked.
+    let selected = acted_on(state);
     if selected.len() > 1 && state.browser.is_selected(clicked) {
-        selected.to_vec()
+        selected
     } else {
         vec![clicked.to_owned()]
     }
+}
+
+/// The selected names on screen: what a key or a menu acts on.
+fn acted_on(state: &super::State) -> Vec<String> {
+    state.browser.selected_entries().into_iter().map(|e| e.name.clone()).collect()
+}
+
+/// A press whose release never came (its row or its tab went away under it) leaves no frame
+/// and no dragged files behind. True: there was one.
+pub(super) fn drop_press(ui: &mut Ui) -> bool {
+    let band = ui.band.take().is_some_and(|b| b.on);
+    (ui.banded, ui.may_drag) = (false, false);
+    ui.dragging.take().is_some() || band
 }
 
 pub(super) fn ask_delete(s: &mut Shell, tab: TabId, names: Vec<String>) {
@@ -765,6 +812,66 @@ fn drag(s: &mut Shell, tab: TabId, name: &str, d: &mut Drag, tx: &mut Tx) {
     tx.instant();
 }
 
+/// A press in the list that isn't on files to drag: once it travels, a frame follows the
+/// pointer and the rows it touches are selected. Ctrl or Shift keeps what was selected.
+fn draw_band(s: &mut Shell, tab: TabId, d: &Drag, tx: &mut Tx) {
+    let mods = tx.mods();
+    let [x, y] = d.window_point();
+    let Some(state) = s.screens.files.get_mut(&tab) else { return };
+    let rows = state.ui.rows_at.get();
+    let at = [x - rows[0], y - rows[1]];
+    match d.phase {
+        Phase::Down => {
+            let kept = if mods.cmd || mods.shift { state.browser.selected().to_vec() } else { Vec::new() };
+            state.ui.band = Some(Band { from: at, to: at, kept, toggle: mods.cmd, on: false });
+            return;
+        }
+        Phase::Move => {
+            let Some(band) = state.ui.band.as_mut() else { return };
+            if !band.on && d.dx.hypot(d.dy) < DRAG_FROM {
+                return;
+            }
+            let starts = !std::mem::replace(&mut band.on, true);
+            band.to = at;
+            let (top, bottom) = (band.from[1].min(at[1]), band.from[1].max(at[1]));
+            // Above the first row there are none; `select_band` stops at the last.
+            let touched = (bottom >= 0.0).then(|| (top.max(0.0) / ROW) as usize..=(bottom / ROW) as usize);
+            let (kept, toggle) = (band.kept.clone(), band.toggle);
+            state.browser.select_band(touched, &kept, toggle);
+            state.ui.banded = true;
+            if starts {
+                into_pane(s, tab, tx);
+                let Some(state) = s.screens.files.get_mut(&tab) else { return };
+                // As a click in the list does: a name being typed is done with, and the keys
+                // are the list's.
+                state.ui.filter.focused = false;
+                state.peek = None;
+                finish_naming(s, tab, tx);
+                tx.blur();
+            }
+        }
+        Phase::Up => state.ui.band = None,
+    }
+    tx.instant();
+}
+
+/// The click that comes with letting go of a frame: true, and it does nothing.
+fn was_band(s: &mut Shell, tab: TabId) -> bool {
+    ui(s, tab).is_some_and(|ui| std::mem::take(&mut ui.banded))
+}
+
+/// The frame, over the part of the list on screen.
+fn band_frame(s: &Shell, id: TabId, t: &'static Theme) -> Option<El> {
+    let ui = &s.screens.files.get(&id)?.ui;
+    let band = ui.band.as_ref().filter(|b| b.on)?;
+    let (rows, [lx, ly, lw, lh]) = (ui.rows_at.get(), ui.list_at.get());
+    let x = |v: f32| (v + rows[0]).clamp(lx, lx + lw);
+    let y = |v: f32| (v + rows[1]).clamp(ly, ly + lh);
+    let (x0, x1) = (x(band.from[0].min(band.to[0])), x(band.from[0].max(band.to[0])));
+    let (y0, y1) = (y(band.from[1].min(band.to[1])), y(band.from[1].max(band.to[1])));
+    Some(el().key("files-band").absolute(x0, y0).size((x1 - x0).max(1.0), (y1 - y0).max(1.0)).fill(t.blue.alpha(0.14)).border(1.0, t.blue.alpha(0.7)).inert())
+}
+
 /// Rows let go outside the window (0.10.14). Where the system can say which folder is under
 /// the pointer (asked at once: the pointer moves on while the question is up) they go there,
 /// else into Downloads; it asks first, since letting go out there is easy to do by accident.
@@ -864,6 +971,12 @@ fn follow(s: &mut Shell, tab: TabId, tx: &mut Tx) {
 /// A key while a Files tab is on screen and no text field has it (`Shell::key`). True: taken.
 pub fn key(s: &mut Shell, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(tab) = s.bench.active().filter(|t| t.kind == TabKind::Files).map(|t| t.id) else { return false };
+    if ui(s, tab).is_some_and(drop_press) {
+        tx.instant();
+        if ev.key == Key::Escape {
+            return true;
+        }
+    }
     let Some(state) = s.screens.files.get(&tab) else { return false };
     // A name or the file being typed, or a question on screen: the keys are theirs.
     // Save, wherever the keyboard is in the open file (the formatted view too), on any layout.
@@ -889,7 +1002,7 @@ pub fn key(s: &mut Shell, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if state.peek.is_some() {
         return peek_key(s, tab, ev, tx);
     }
-    let selected = state.browser.selected().to_vec();
+    let selected = acted_on(state);
     // → on a folder looks inside it.
     if ev.key == Key::Right && !ev.mods.alt {
         if let [name] = selected.as_slice() {
@@ -909,6 +1022,9 @@ pub fn key(s: &mut Shell, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Backspace => ListKey::Backspace,
         Key::Delete => ListKey::Delete,
         Key::Escape => ListKey::Escape,
+        Key::Home => ListKey::Home,
+        Key::End => ListKey::End,
+        Key::Function(5) => ListKey::F5,
         Key::Function(2) if selected.len() == 1 => {
             start_naming(s, tab, Naming::Rename(selected[0].clone()));
             return true;
@@ -917,7 +1033,7 @@ pub fn key(s: &mut Shell, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(t) if t.chars().count() == 1 => ListKey::Char(t.chars().next().unwrap_or(' ')),
         _ => return false,
     };
-    let Some(does) = key_does(key, ev.mods.cmd, ev.mods.alt, selected.len()) else { return false };
+    let Some(does) = key_does(key, ev.mods.cmd, ev.mods.alt, ev.mods.shift, selected.len()) else { return false };
     match does {
         KeyDoes::Back => guarded(s, tab, After::Back),
         KeyDoes::Forward => guarded(s, tab, After::Forward),
@@ -928,6 +1044,7 @@ pub fn key(s: &mut Shell, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
         }
         KeyDoes::Delete => ask_delete(s, tab, selected),
+        KeyDoes::Refresh => super::refresh(s, tab),
         KeyDoes::Rename => {
             if let [name] = selected.as_slice() {
                 start_naming(s, tab, Naming::Rename(name.clone()));
@@ -943,7 +1060,7 @@ pub fn key(s: &mut Shell, ev: &KeyEvent, tx: &mut Tx) -> bool {
             tx.instant();
             return true;
         }
-        KeyDoes::Move(_) | KeyDoes::SelectAll | KeyDoes::ClearSelection | KeyDoes::Type(_) => {
+        KeyDoes::Move(_) | KeyDoes::Extend(_) | KeyDoes::MoveTo(_) | KeyDoes::ExtendTo(_) | KeyDoes::SelectAll | KeyDoes::ClearSelection | KeyDoes::Type(_) => {
             let now = (tx.clock() * 1000.0) as u64;
             let mut step_to = None;
             if let Some(state) = s.screens.files.get_mut(&tab) {
@@ -957,6 +1074,9 @@ pub fn key(s: &mut Shell, ev: &KeyEvent, tx: &mut Tx) -> bool {
                             step_to = Some(name);
                         }
                     }
+                    KeyDoes::Extend(step) => drop(b.extend_by(step)),
+                    KeyDoes::MoveTo(i) => drop(b.move_to(i)),
+                    KeyDoes::ExtendTo(i) => drop(b.extend_to(i)),
                     KeyDoes::SelectAll => b.select_all(),
                     KeyDoes::ClearSelection => b.clear_selection(),
                     KeyDoes::Type(c) => drop(b.type_to_find(c, now)),
@@ -1401,6 +1521,10 @@ fn entry_row(s: &Shell, id: TabId, i: usize, t: &'static Theme) -> El {
         });
     }
     line.on_press_tx(move |s: &mut Shell, tx| {
+        if was_band(s, id) {
+            return;
+        }
+        into_pane(s, id, tx);
         let mods = tx.mods();
         let click = if mods.shift {
             Click::Range
@@ -1424,7 +1548,33 @@ fn entry_row(s: &Shell, id: TabId, i: usize, t: &'static Theme) -> El {
         tx.instant();
     })
     .on_secondary_press(move |s: &mut Shell, at, tx| open_menu(s, id, Some(&n3), at, tx))
-    .on_drag(move |s: &mut Shell, d, tx| drag(s, id, &n4, d, tx))
+    .on_drag(move |s: &mut Shell, d, tx| {
+        // On its name, or selected: the files are dragged. Past its name: a frame.
+        if d.phase == Phase::Down {
+            let name_end = 10.0 + theme::ICON + 8.0 + rune::text::advance(&s.text_shown(&n4), theme::TEXT) + NAME_SLOP;
+            // A name cut short fills its column: the columns after it are still for a frame.
+            let name_end = name_end.min(d.w - 10.0 - after_name(cols));
+            let selected = s.screens.files.get(&id).is_some_and(|st| st.browser.is_selected(&n4));
+            let files = selected || d.start_x <= name_end;
+            if let Some(ui) = ui(s, id) {
+                drop_press(ui);
+                ui.may_drag = files;
+            }
+            if !files {
+                draw_band(s, id, d, tx);
+            }
+        } else if s.screens.files.get(&id).is_some_and(|st| st.ui.band.is_some()) {
+            draw_band(s, id, d, tx);
+        } else if s.screens.files.get(&id).is_some_and(|st| st.ui.may_drag) {
+            drag(s, id, &n4, d, tx);
+        }
+    })
+}
+
+/// The width of a row's columns after its name, with the gaps before them.
+fn after_name(cols: Columns) -> f32 {
+    let col = |shown: bool, w: f32| if shown { 8.0 + w } else { 0.0 };
+    8.0 + SIZE_W + col(cols.mode, MODE_W) + col(cols.modified, DATE_W)
 }
 
 /// » on folder `name` (row `index`), or → on it: its list opens beside it, or closes.
@@ -1538,6 +1688,10 @@ fn list(s: &Shell, id: TabId, t: &'static Theme) -> El {
         .scroll(ScrollSpec { stick_bottom: false })
         // A click on the empty space under the rows: nothing is selected.
         .on_press_tx(move |s: &mut Shell, tx| {
+            if was_band(s, id) {
+                return;
+            }
+            into_pane(s, id, tx);
             finish_naming(s, id, tx);
             if let Some(state) = s.screens.files.get_mut(&id) {
                 state.browser.clear_selection();
@@ -1547,6 +1701,14 @@ fn list(s: &Shell, id: TabId, t: &'static Theme) -> El {
             tx.instant();
         })
         .on_secondary_press(move |s: &mut Shell, at, tx| open_menu(s, id, None, at, tx))
+        // From the empty space: a frame that selects what it touches.
+        .on_drag(move |s: &mut Shell, d, tx| {
+            if let (Phase::Down, Some(ui)) = (d.phase, ui(s, id)) {
+                drop_press(ui);
+            }
+            draw_band(s, id, d, tx);
+        })
+        .drawn_rect_into(&state.ui.list_at)
         // Files from another app: into the folder on screen (the platform's drag and drop
         // feeds this, `super::dropped`).
         .on_drop_files(move |s: &mut Shell, files, tx| {
@@ -1562,6 +1724,10 @@ fn list(s: &Shell, id: TabId, t: &'static Theme) -> El {
             }
             tx.instant();
         });
+    if state.ui.band.as_ref().is_some_and(|b| b.on) {
+        // The row the frame began on must stay: one scrolled away hears no release.
+        rows = rows.on_wheel(|_: &mut Shell, _, _| true);
+    }
     if state.ui.drop_over || lit(s, id) == Some(Over::List) {
         rows = rows.border(2.0, t.ring).radius(theme::RADIUS);
     }
@@ -1614,7 +1780,7 @@ fn list(s: &Shell, id: TabId, t: &'static Theme) -> El {
             };
             rows = rows.child(list_row().key("files-new-row").fill(t.hov).child(icon(glyph, theme::ICON, t.l2on)).child(naming_field(t, edit, id)));
         }
-        rows = rows.child(col().key("files-rows").w_full().growth(GrowthSpec::default()).virtual_rows(b.len(), ROW, |_: &Shell, i| format!("row-{i}").into(), move |s: &Shell, i| entry_row(s, id, i, t)));
+        rows = rows.child(col().key("files-rows").w_full().drawn_rect_into(&state.ui.rows_at).growth(GrowthSpec::default()).virtual_rows(b.len(), ROW, |_: &Shell, i| format!("row-{i}").into(), move |s: &Shell, i| entry_row(s, id, i, t)));
         if let Some(empty) = b.empty().filter(|_| state.ui.naming.is_none()) {
             let mut said = col().key("files-empty").w_full().items_center().gap(4.0).pt(64.0).child(text(empty.text()).font(theme::TEXT).color(t.l2on).single_line());
             if super::on_server(s, id) && b.filter().is_empty() {
@@ -1758,7 +1924,7 @@ fn preview(s: &Shell, id: TabId, t: &'static Theme, width: Option<f32>) -> Optio
         }
         pane = pane.child(
             col().key("preview-conflict").w_full().px(14.0).py(10.0).gap(8.0).border_sides([0.0, 0.0, 1.0, 0.0], t.hair2).child(
-                row().gap(7.0).child(icon(Icon::Warning, 13.0, t.red).mt(2.0)).child(text(conflict.message()).font(theme::NOTE).color(t.l1).grow(1.0).min_w(0.0)),
+                row().w_full().gap(7.0).child(icon(Icon::Warning, 13.0, t.red).mt(2.0)).child(text(conflict.message()).font(theme::NOTE).color(t.l1).wrap().grow(1.0).min_w(0.0)),
             ).child(answers),
         );
     }
@@ -1983,9 +2149,15 @@ pub(super) fn shown(s: &Shell, q: &Confirm) -> Confirm {
 
 /// A Files question as the kit's confirmation (`kit::dialog`): Cancel and its answer, keyed
 /// `files-question` with `question-no` and `question-yes`; Esc cancels. Return answers, unless
-/// the answer is a dangerous one (Delete, Discard: they can't be undone), when Return cancels.
+/// the answer throws away what was typed (Discard), when Return cancels. Delete is asked for by
+/// its own key or menu row and names what goes, so there Return deletes, as in Windows.
 pub(super) fn question(t: &'static Theme, q: &Confirm, yes: impl Fn(&mut Shell, &mut Tx) + 'static, no: impl Fn(&mut Shell, &mut Tx) + 'static) -> El {
     question_safe(t, q, q.danger, yes, no)
+}
+
+/// Whether Return presses Cancel on the question before `pending`.
+fn return_cancels(q: &Confirm, pending: &Pending) -> bool {
+    q.danger && !matches!(pending, Pending::Delete { .. })
 }
 
 /// The question's card as the kit draws it: Return presses Cancel when `safe`.
@@ -2013,17 +2185,15 @@ pub fn overlay(s: &Shell, t: &'static Theme, cx: &mut Cx<Shell>) -> Option<El> {
 /// [`overlay`] for Files tab `id`: `None` when nothing of it is open over the window.
 fn tab_overlay(s: &Shell, id: TabId, t: &'static Theme, cx: &mut Cx<Shell>) -> Option<El> {
     let state = s.screens.files.get(&id)?;
-    if let Some(card) = drag_card(s, id, t) {
-        return Some(card);
-    }
-    if let Some(q) = state.ui.confirm.as_ref().map(|(q, _)| shown(s, q)) {
+    // A question before a frame or a card: it has the keys.
+    if let Some((q, safe)) = state.ui.confirm.as_ref().map(|(q, p)| (shown(s, q), return_cancels(q, p))) {
         let answer = move |yes: bool| {
             move |s: &mut Shell, tx: &mut Tx| {
                 answer_confirm(s, id, yes);
                 tx.instant();
             }
         };
-        return Some(question(t, &q, answer(true), answer(false)));
+        return Some(question_safe(t, &q, safe, answer(true), answer(false)));
     }
     if let Some(replace) = &state.replace {
         let answer = move |yes: bool| {
@@ -2046,6 +2216,12 @@ fn tab_overlay(s: &Shell, id: TabId, t: &'static Theme, cx: &mut Cx<Shell>) -> O
     }
     if state.copy.is_some() {
         return Some(copy_dialog(s, id, t));
+    }
+    if let Some(frame) = band_frame(s, id, t) {
+        return Some(frame);
+    }
+    if let Some(card) = drag_card(s, id, t) {
+        return Some(card);
     }
     if let Some(open) = &state.ui.menu {
         let mut rows = Vec::new();
@@ -2722,17 +2898,17 @@ mod tests {
     use super::*;
     use sshee_app::files::{Entry, EntryKind};
 
-    /// What can't be undone never goes ahead on Return: Delete and Discard default to Cancel,
-    /// while Replace, which loses nothing it wasn't told to, keeps Return for its yes.
+    /// Del, then Return deletes, as in Windows. Discard, which comes up while going somewhere
+    /// else, defaults to Cancel; Replace keeps Return for its yes.
     #[test]
-    fn return_never_deletes_or_discards() {
+    fn return_deletes_but_never_discards() {
         let file = Entry { name: "nginx.conf".into(), kind: EntryKind::File, is_link: false, size: 178, modified: 0, mode: "-rw-r--r--".into() };
         let delete = ops::delete_question(&[&file], true);
-        for q in [delete, ops::discard_question("nginx.conf")] {
-            let look = look(&q, q.danger);
-            assert_eq!(look.default, Some(0), "{}", q.title);
-            assert_eq!(look.choices[0].key, "question-no");
-        }
+        let pending = Pending::Delete { server: "web".into(), dir: "/etc".into(), names: vec!["nginx.conf".into()] };
+        assert_eq!(look(&delete, return_cancels(&delete, &pending)).default, Some(1));
+        let discard = ops::discard_question("nginx.conf");
+        let asked = look(&discard, return_cancels(&discard, &Pending::Discard(After::Close)));
+        assert_eq!((asked.default, asked.choices[0].key.as_str()), (Some(0), "question-no"));
         let replace = ops::replace_question("“a” is there.", sshee_app::transfers::Kind::Upload);
         assert_eq!(look(&replace, replace.danger).default, Some(1));
     }

@@ -72,7 +72,7 @@ const RING_TURN: f64 = 0.9;
 /// ring rests where it starts, as the design draws it. `line` picks the thinner drawing for a
 /// big ring (a line under a tenth of its size).
 ///
-/// Drawn as the thinking logo ([`crate::icons::logo_loader`]), as every loader in the app is,
+/// Drawn as the logo at work ([`crate::icons::logo_loader`]), as every loader in the app is,
 /// so waiting looks the same everywhere; `line` and `color` stay for the callers' sake.
 pub fn progress_ring(size: f32, line: f32, color: Color) -> El {
     let _ = (line, color);

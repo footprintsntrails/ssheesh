@@ -84,13 +84,29 @@ pub fn pane_view_with<S: 'static>(
     }
     let rows = view.rows(m, dark, pane.focused);
     // Dimmed while there is no connection (`session.rs`).
+    pane.calm.set(cx.is_reduced_motion());
     let opacity = pane.text_opacity();
     let palette = view.palette().clone();
     let size = view.size;
+    let program_points = view.modes.mouse == sshee_term::engine::MouseProtocol::Any;
     let cursor = view.cursor;
     let in_view = cursor.visible && cursor.line < size.rows as usize && cursor.col < size.cols;
+    // Mid-scroll the rows are drawn short of their places (on whole pixels), those that left
+    // the view after them.
+    let (above, below) = (view.glide.above.len(), view.glide.below.len());
+    let gliding = inset.is_none() && view.glide.moving();
+    let slide = if gliding { (view.glide.off * m.cell_h * env.scale).round() / env.scale } else { 0.0 };
     let grids = match inset {
         Some(inset) => super::away::split(pane, inset, rows, size.cols, &m, in_view.then_some((cursor.col, cursor.line)), pane.theme(env.system_dark), get),
+        None if gliding => {
+            let all: Vec<_> = view.glide.above.iter().cloned().chain(rows).chain(view.glide.below.iter().cloned()).collect();
+            let (w, h) = (f32::from(size.cols) * m.cell_w, f32::from(size.rows) * m.cell_h);
+            let mut g = grid(size.cols, m.cell_w, m.cell_h, all).absolute(0.0, slide - above as f32 * m.cell_h).size(w, (above + below) as f32 * m.cell_h + h);
+            if in_view {
+                g = g.grid_caret(cursor.col, (cursor.line + above) as u16);
+            }
+            vec![el().key("gliding").size(w, h).clip_rounded(0.0).child(g)]
+        }
         None => {
             let mut g = grid(size.cols, m.cell_w, m.cell_h, rows).size(f32::from(size.cols) * m.cell_w, f32::from(size.rows) * m.cell_h);
             if in_view {
@@ -109,7 +125,15 @@ pub fn pane_view_with<S: 'static>(
         .focusable(true)
         .no_focus_ring()
         .instant_changes()
-        .cursor(if pane.hover_secret || pane.over.links.pointing() { Cursor::Pointer } else { Cursor::Text })
+        .cursor(if pane.hover_secret || pane.over.links.pointing() {
+            Cursor::Pointer
+        } else if program_points {
+            // The program draws buttons that light up under the pointer (OpenCode): an arrow
+            // there. A shell in tmux asks only for drags, and keeps the text cursor.
+            Cursor::Default
+        } else {
+            Cursor::Text
+        })
         // 0.10's word for a hidden secret under the pointer.
         .help(if pane.hover_secret { "Hidden secret. Click to show it" } else { "" })
         .on_key(move |s: &mut S, ev, tx| before_key(s, ev, tx) || get(s).is_some_and(|p| p.key(ev, tx)))
@@ -156,7 +180,12 @@ pub fn pane_view_with<S: 'static>(
     // Not under "Connecting to …": nothing is there to type into yet.
     if in_view && lit && preedit.is_none() && pane.connecting().is_none() {
         let (text, width, _) = view.shown_char(cursor.line, cursor.col);
-        term = term.child(cursor_el(pane, &palette, &m, cursor.shape, cell_xy(&m, inset, pane.options.padding, cursor.line, cursor.col), text, width));
+        let (x, y) = cell_xy(&m, inset, pane.options.padding, cursor.line, cursor.col);
+        // It rides along, and is out of sight past the rows' edges.
+        let last = pane.options.padding + (f32::from(size.rows) - 1.0) * m.cell_h;
+        if !gliding || (pane.options.padding - 0.5..=last + 0.5).contains(&(y + slide)) {
+            term = term.child(cursor_el(pane, &palette, &m, cursor.shape, (x, y + slide), text, width));
+        }
     }
     if let Some((p, (line, col))) = preedit {
         term = term.child(preedit_el(p, &palette, &m, cell_xy(&m, inset, pane.options.padding, line, col)));

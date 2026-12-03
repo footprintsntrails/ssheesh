@@ -146,7 +146,13 @@ pub fn tab<S: 'static>(t: &Theme, spec: &Tab, on_close: impl Fn(&mut S, &mut Tx)
     } else {
         e.hover(t.hov2).press(t.down)
     };
-    e = e.hover_group().child(icon(spec.icon, theme::ICON, icon_ink));
+    // What goes on in it takes its icon's place, as a browser's loading tab does: it comes and
+    // goes all day, and the tab keeps its width. Words (a badge) go after the name.
+    let mark = if spec.badge.is_none() { state_mark(t, spec, compact) } else { None };
+    e = e.hover_group().child(match mark {
+        Some(mark) => rune::el().size(theme::ICON, theme::ICON).items_center().justify_center().child(mark),
+        None => icon(spec.icon, theme::ICON, icon_ink),
+    });
     // The name fades out at its end in any tab narrower than its words: a crowded row, or a
     // tab the row holds at its width while the pointer is over it.
     let name = text(spec.name).key("name").font(theme::TAB_NAME).color(name_ink).single_line().truncate_fade().shrink();
@@ -163,7 +169,9 @@ pub fn tab<S: 'static>(t: &Theme, spec: &Tab, on_close: impl Fn(&mut S, &mut Tx)
     if let Some(env) = spec.env {
         e = e.child(env_chip_on(t, env, active));
     }
-    e = e.children(state_mark(t, spec, compact));
+    if spec.badge.is_some() {
+        e = e.children(state_mark(t, spec, compact));
+    }
     if cross {
         e = e.child(close_button(t, active, on_close));
     }

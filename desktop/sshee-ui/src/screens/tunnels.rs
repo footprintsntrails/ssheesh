@@ -184,7 +184,7 @@ impl Shell {
     pub fn close_tunnels(&mut self, tx: &mut Tx) {
         self.screens.tunnels.open = None;
         self.screens.tunnels.editing = None;
-        self.settle(tx);
+        self.settle_in_place(tx);
     }
 
     fn tunnels_host(&self) -> Option<String> {
@@ -382,8 +382,7 @@ pub fn view(s: &Shell, t: &'static Theme) -> Option<El> {
         .modal_tx(true, |s: &mut Shell, tx| s.close_tunnels(tx))
         .child(col().key("tunnels-body").w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(page).scroll_bars(t))
         .child(foot);
-    let dialog = crate::kit::motion::enters(dialog, crate::kit::motion::Entrance::Card);
-    Some(crate::kit::motion::enters(rune::el().key("tunnels-scrim").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.scrim()).items_center().justify_center().child(dialog), crate::kit::motion::Entrance::Scrim))
+    Some(super::checkup::in_window(t, "tunnels-scrim", WIDTH, dialog))
 }
 
 /// "2 on", "None on".

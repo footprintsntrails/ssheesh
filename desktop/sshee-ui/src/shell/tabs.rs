@@ -392,7 +392,7 @@ impl Shell {
         let open = self.row.new_tab.is_some();
         self.row.close_overlays();
         if open {
-            return self.settle(tx);
+            return self.settle_in_place(tx);
         }
         self.row.new_tab = Some(NewTabMenu::default());
         // The menu itself takes the keys: nothing typed reaches the terminal behind it.
@@ -522,7 +522,7 @@ impl Shell {
 
     pub(crate) fn close_tab_overlays(&mut self, tx: &mut Tx) {
         self.row.close_overlays();
-        self.settle(tx);
+        self.settle_in_place(tx);
     }
 
     /// A row of a tab's menu.
@@ -695,9 +695,8 @@ pub(crate) fn tab_icon(tab: &sshee_app::workbench::Tab) -> Icon {
 }
 
 /// How wide a tab is when nothing is squeezed, in points: for telling whether the row fits.
-/// `named`: the tab names its server (Settings → Layout); else its group does. `working`: an
-/// agent is at work in it (the quiet ring after its name).
-fn natural_width(st: &StripTab, label: &str, server: &str, named: bool, working: bool) -> f32 {
+/// `named`: the tab names its server (Settings → Layout); else its group does.
+fn natural_width(st: &StripTab, label: &str, server: &str, named: bool) -> f32 {
     let mut w = 10.0 + theme::ICON + 7.0 + rune::text::advance(label, theme::TAB_NAME) + 10.0;
     if named {
         w += 7.0 + rune::text::advance(server, theme::TAB_SERVER);
@@ -709,8 +708,6 @@ fn natural_width(st: &StripTab, label: &str, server: &str, named: bool, working:
         let font = if badge == Badge::NeedsYou { theme::NEEDS } else { theme::TAB_STATE };
         // Asleep is its moon alone (`kit::tab`).
         w += if badge == Badge::Asleep { 7.0 + 11.0 } else { 7.0 + 16.0 + rune::text::advance(badge.label(), font) };
-    } else if working {
-        w += 7.0 + 10.0;
     }
     // The cross, on every tab (`kit::tab`).
     w += 7.0 + 14.0;
@@ -720,12 +717,10 @@ fn natural_width(st: &StripTab, label: &str, server: &str, named: bool, working:
 /// How wide a crowded tab is at its narrowest, and what leads it (the divider and its
 /// machine's name, when it starts a group or the run in sight). What it has to say is only
 /// its mark there (`kit::tab`), counted at its widest.
-fn crowded_width(st: &StripTab, label: &str, server: &str, leads: bool, env: Option<&EnvLabel>, working: bool) -> (f32, f32) {
+fn crowded_width(st: &StripTab, label: &str, server: &str, leads: bool, env: Option<&EnvLabel>) -> (f32, f32) {
     let mut own = 8.0 + theme::ICON + 6.0 + rune::text::advance(label, theme::TAB_NAME) + 8.0;
     if st.tab.badge().is_some() {
         own += 6.0 + 14.0;
-    } else if working {
-        own += 6.0 + 10.0;
     }
     // Only the tab you're on keeps its cross in a crowded row (`kit::tab`).
     if st.active {
@@ -798,12 +793,6 @@ pub(crate) fn progress(s: &Shell, tab: &sshee_app::workbench::Tab) -> Option<ssh
     s.pane(tab.id).and_then(|p| p.progress())
 }
 
-/// A mark after the name (working, connecting, went quiet, a program's progress): the room
-/// one takes.
-fn marked(s: &Shell, st: &StripTab) -> bool {
-    working(s, st.tab) || connecting(st.tab) || went_quiet(s, st.tab) || progress(s, st.tab).is_some()
-}
-
 /// How wide the row is with nothing squeezed, "+" included.
 fn needed_width(s: &Shell, strip: &[StripTab], names: &[(String, String)]) -> f32 {
     // Settings: every tab names its server (the default), or a server is named once, before
@@ -816,7 +805,7 @@ fn needed_width(s: &Shell, strip: &[StripTab], names: &[(String, String)]) -> f3
         .map(|(i, (st, (label, server)))| {
             // A group's name before its first tab, where tabs don't name their server.
             let lead = if !named && (i == 0 || st.starts_group) { 12.0 + rune::text::advance(server, theme::GROUP) } else { 0.0 };
-            natural_width(st, label, server, named, marked(s, st)) + lead
+            natural_width(st, label, server, named) + lead
         })
         .sum::<f32>()
         + theme::CONTROL
@@ -856,7 +845,6 @@ pub(crate) fn strip(s: &Shell, t: &'static Theme, window_active: bool, fit: Fit)
     let working = |st: &StripTab| working(s, st.tab);
     let connecting = |st: &StripTab| connecting(st.tab);
     let went_quiet = |st: &StripTab| went_quiet(s, st.tab);
-    let marked = |st: &StripTab| marked(s, st);
     let named = s.settings.more().tabs_name_server;
     let compact = fit.crowded;
     let grouped = compact || !named;
@@ -876,7 +864,7 @@ pub(crate) fn strip(s: &Shell, t: &'static Theme, window_active: bool, fit: Fit)
             .zip(&names)
             .enumerate()
             .map(|(i, (st, (label, server)))| {
-                let (own, lead) = crowded_width(st, label, server, i == from || i == 0 || st.starts_group, env_of(st), marked(st));
+                let (own, lead) = crowded_width(st, label, server, i == from || i == 0 || st.starts_group, env_of(st));
                 own + lead
             })
             .collect()
@@ -898,9 +886,9 @@ pub(crate) fn strip(s: &Shell, t: &'static Theme, window_active: bool, fit: Fit)
     // natural one.
     let least = |st: &StripTab, label: &str, server: &str| {
         if compact {
-            crowded_width(st, label, server, false, None, marked(st)).0 - 2.0
+            crowded_width(st, label, server, false, None).0 - 2.0
         } else {
-            natural_width(st, label, server, !grouped, marked(st)) - 2.0 - if st.starts_group { 11.0 } else { 0.0 }
+            natural_width(st, label, server, !grouped) - 2.0 - if st.starts_group { 11.0 } else { 0.0 }
         }
     };
     // Held still under the pointer, as wide as each tab was; the tab you're on at least wide
@@ -920,7 +908,7 @@ pub(crate) fn strip(s: &Shell, t: &'static Theme, window_active: bool, fit: Fit)
         let mut used = if hidden { 2.0 * plus } else { plus };
         for i in sight.clone() {
             let st = &strip[i];
-            let (own, _) = crowded_width(st, &names[i].0, &names[i].1, false, None, marked(st));
+            let (own, _) = crowded_width(st, &names[i].0, &names[i].1, false, None);
             used += held.get(&st.tab.id).map_or(widths[i], |w| widths[i] - own + w + 2.0);
         }
         if used > room {

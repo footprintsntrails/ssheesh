@@ -186,6 +186,9 @@ pub enum ListKey {
     Backspace,
     Delete,
     F2,
+    F5,
+    Home,
+    End,
     Escape,
     /// A key that types a character.
     Char(char),
@@ -200,7 +203,15 @@ pub enum KeyDoes {
     Forward,
     /// The arrows: one row down (1) or up (-1), [`Browser::move_by`].
     Move(i32),
-    /// Backspace, or the main modifier with Up: the folder above.
+    /// Shift with the arrows: the selection grows or shrinks by a row, [`Browser::extend_by`].
+    Extend(i32),
+    /// Home and End: the first row or the last ([`Browser::move_to`]).
+    MoveTo(usize),
+    /// Shift with them: everything from where the selection began to there.
+    ExtendTo(usize),
+    /// F5: the folder is listed again.
+    Refresh,
+    /// Backspace, or Up with the main modifier or Alt (Windows' own): the folder above.
     FolderAbove,
     /// Enter on one selected row.
     Open,
@@ -220,13 +231,20 @@ pub enum KeyDoes {
 
 /// What `key` does in the list. `primary` is ⌘ on a Mac and Ctrl elsewhere; `selected` is how
 /// many rows are selected. `None`: the key isn't the list's.
-pub fn key_does(key: ListKey, primary: bool, alt: bool, selected: usize) -> Option<KeyDoes> {
+pub fn key_does(key: ListKey, primary: bool, alt: bool, shift: bool, selected: usize) -> Option<KeyDoes> {
     Some(match key {
         ListKey::Left if alt => KeyDoes::Back,
         ListKey::Right if alt => KeyDoes::Forward,
+        ListKey::Up if primary || alt => KeyDoes::FolderAbove,
+        ListKey::Down if shift => KeyDoes::Extend(1),
+        ListKey::Up if shift => KeyDoes::Extend(-1),
         ListKey::Down => KeyDoes::Move(1),
-        ListKey::Up if primary => KeyDoes::FolderAbove,
         ListKey::Up => KeyDoes::Move(-1),
+        ListKey::Home if shift => KeyDoes::ExtendTo(0),
+        ListKey::End if shift => KeyDoes::ExtendTo(usize::MAX),
+        ListKey::Home => KeyDoes::MoveTo(0),
+        ListKey::End => KeyDoes::MoveTo(usize::MAX),
+        ListKey::F5 => KeyDoes::Refresh,
         ListKey::Enter if selected == 1 => KeyDoes::Open,
         ListKey::Backspace if primary && selected > 0 => KeyDoes::Delete,
         ListKey::Delete if selected > 0 => KeyDoes::Delete,
@@ -265,7 +283,10 @@ pub struct Browser {
     rows: Vec<usize>,
     selected: Vec<String>,
     picked: HashSet<String>,
+    /// Where a range starts.
     anchor: Option<String>,
+    /// Where a range ends now: the arrows go on from there. `None`: at the anchor.
+    lead: Option<String>,
     typed: (String, u64),
     /// A name to pick out once a listing has it (just created, renamed, unpacked).
     reveal: Option<String>,
@@ -296,6 +317,7 @@ impl Browser {
             selected: Vec::new(),
             picked: HashSet::new(),
             anchor: None,
+            lead: None,
             typed: (String::new(), 0),
             reveal: None,
             scroll_to: None,
@@ -459,6 +481,7 @@ impl Browser {
     fn head_to(&mut self, to: &str, cache: &DirCache, now_ms: u64) -> Option<Load> {
         self.set_selected(Vec::new());
         self.anchor = None;
+        self.lead = None;
         self.reveal = None;
         self.set_filter("");
         self.asked = to.to_owned();
@@ -679,6 +702,7 @@ impl Browser {
             (Click::Range, Some((a, b))) => {
                 let names = (a.min(b)..=a.max(b)).filter_map(|i| self.name_at(i).map(str::to_owned)).collect();
                 self.set_selected(names);
+                self.lead = Some(name.to_owned());
             }
             (Click::Toggle, _) => {
                 let mut names = std::mem::take(&mut self.selected);
@@ -688,6 +712,7 @@ impl Browser {
                 }
                 self.set_selected(names);
                 self.anchor = Some(name.to_owned());
+                self.lead = None;
             }
             // Shift with nothing to start from is a plain click.
             _ => self.select_only(name),
@@ -706,11 +731,30 @@ impl Browser {
     pub fn select_only(&mut self, name: &str) {
         self.set_selected(vec![name.to_owned()]);
         self.anchor = Some(name.to_owned());
+        self.lead = None;
+    }
+
+    /// The rows a frame dragged over the list touches (`None`: none), with what was selected
+    /// when it began and is kept (`kept`: Ctrl or Shift was held). Ctrl (`toggle`) turns the
+    /// rows over, as a Ctrl+click does.
+    pub fn select_band(&mut self, rows: Option<std::ops::RangeInclusive<usize>>, kept: &[String], toggle: bool) {
+        let band: Vec<String> = rows.into_iter().flatten().map_while(|i| self.name_at(i).map(str::to_owned)).collect();
+        let (first, last) = (band.first().cloned(), band.last().cloned());
+        let touched: HashSet<&String> = band.iter().collect();
+        let before: HashSet<&String> = kept.iter().collect();
+        let mut names: Vec<String> = kept.iter().filter(|n| !(toggle && touched.contains(n))).cloned().collect();
+        names.extend(band.iter().filter(|n| !before.contains(n)).cloned());
+        self.set_selected(names);
+        if first.is_some() {
+            (self.anchor, self.lead) = (first, last);
+        }
     }
 
     /// Every visible row.
     pub fn select_all(&mut self) {
-        let names = self.rows().map(|r| r.entry.name.clone()).collect();
+        let names: Vec<String> = self.rows().map(|r| r.entry.name.clone()).collect();
+        // Shift with an arrow then takes a row off the end.
+        (self.anchor, self.lead) = (names.first().cloned(), names.last().cloned());
         self.set_selected(names);
     }
 
@@ -738,12 +782,35 @@ impl Browser {
     /// stopping at the ends. With nothing selected, Down and Up both start at the top. Returns
     /// the row now selected.
     pub fn move_by(&mut self, step: i32) -> Option<usize> {
-        let from = self.anchor.as_deref().or(self.selected.last().map(String::as_str)).and_then(|n| self.index_of(n));
+        // Each in turn: one may be filtered out or gone.
+        let from = [self.lead.as_deref(), self.anchor.as_deref(), self.selected.last().map(String::as_str)].into_iter().flatten().find_map(|n| self.index_of(n));
         let to = match from {
             Some(i) => i.saturating_add_signed(step as isize),
             None => 0,
         };
         self.pick(to)
+    }
+
+    /// Shift with an arrow: the range from where the selection began, its end `step` rows on.
+    pub fn extend_by(&mut self, step: i32) -> Option<usize> {
+        let from = [self.lead.as_deref(), self.anchor.as_deref()].into_iter().flatten().find_map(|n| self.index_of(n));
+        match from {
+            Some(i) => self.extend_to(i.saturating_add_signed(step as isize)),
+            None => self.pick(0),
+        }
+    }
+
+    /// The range from where the selection began to the row at `index` (or the last row).
+    pub fn extend_to(&mut self, index: usize) -> Option<usize> {
+        let index = index.min(self.rows.len().checked_sub(1)?);
+        if self.anchor.as_deref().and_then(|n| self.index_of(n)).is_none() {
+            let start = self.name_at(0)?.to_owned();
+            self.anchor = Some(start);
+        }
+        let name = self.name_at(index)?.to_owned();
+        self.click(&name, Click::Range);
+        self.scroll_to = Some(index);
+        Some(index)
     }
 
     /// Selects the row at `index` alone (Home, End, a page up or down).
@@ -974,6 +1041,47 @@ mod tests {
     }
 
     #[test]
+    fn shift_with_the_arrows_grows_and_shrinks_the_selection() {
+        let (mut b, _) = at_home();
+        b.move_to(2);
+        let name = |b: &Browser, i: usize| b.row(i).unwrap().entry.name.clone();
+        assert_eq!(b.extend_by(1), Some(3));
+        assert_eq!(b.extend_by(1), Some(4));
+        assert_eq!(b.selected_entries().len(), 3);
+        assert_eq!(b.extend_by(-1), Some(3));
+        assert_eq!(b.selected(), [name(&b, 2), name(&b, 3)]);
+        // Past where it began, it grows the other way; Shift+End and Shift+Home go all the way.
+        assert_eq!(b.extend_to(0), Some(0));
+        assert_eq!(b.selected_entries().len(), 3);
+        assert_eq!(b.extend_to(usize::MAX), Some(5));
+        assert_eq!(b.selected_entries().len(), 4);
+        // An arrow alone goes on from the range's end.
+        assert_eq!(b.move_by(-1), Some(4));
+        assert_eq!(b.selected(), [name(&b, 4)]);
+    }
+
+    #[test]
+    fn a_frame_over_rows_selects_them_and_ctrl_turns_them_over() {
+        let (mut b, _) = at_home();
+        let names: Vec<String> = b.rows().map(|r| r.entry.name.clone()).collect();
+        b.select_band(Some(1..=3), &[], false);
+        assert_eq!(b.selected(), &names[1..=3]);
+        // It shrinks back as the pointer does, to nothing.
+        b.select_band(Some(1..=1), &[], false);
+        assert_eq!(b.selected(), &names[1..=1]);
+        b.select_band(None, &[], false);
+        assert!(b.selected().is_empty());
+        // Shift keeps what was selected; Ctrl turns over what the frame touches.
+        b.select_band(Some(2..=3), &names[1..=2], false);
+        assert_eq!(b.selected(), &names[1..=3]);
+        b.select_band(Some(2..=3), &names[1..=2], true);
+        assert_eq!(b.selected(), [names[1].clone(), names[3].clone()]);
+        // Past the last row there is nothing to select.
+        b.select_band(Some(5..=90), &[], false);
+        assert_eq!(b.selected(), &names[5..]);
+    }
+
+    #[test]
     fn typing_finds_a_name_and_quick_keys_spell_more_of_it() {
         let (mut b, _) = at_home();
         assert_eq!(b.type_to_find('n', 10_000), Some(3));
@@ -995,27 +1103,35 @@ mod tests {
     #[test]
     fn keys_in_the_list() {
         use KeyDoes::*;
-        assert_eq!(key_does(ListKey::Left, false, true, 0), Some(Back));
-        assert_eq!(key_does(ListKey::Right, false, true, 0), Some(Forward));
-        assert_eq!(key_does(ListKey::Right, false, false, 1), None);
-        assert_eq!(key_does(ListKey::Down, false, false, 0), Some(Move(1)));
-        assert_eq!(key_does(ListKey::Up, false, false, 0), Some(Move(-1)));
-        assert_eq!(key_does(ListKey::Up, true, false, 0), Some(FolderAbove));
-        assert_eq!(key_does(ListKey::Backspace, false, false, 2), Some(FolderAbove));
-        assert_eq!(key_does(ListKey::Backspace, true, false, 2), Some(Delete));
-        assert_eq!(key_does(ListKey::Backspace, true, false, 0), None);
-        assert_eq!(key_does(ListKey::Delete, false, false, 3), Some(Delete));
-        assert_eq!(key_does(ListKey::Delete, false, false, 0), None);
-        assert_eq!(key_does(ListKey::Enter, false, false, 1), Some(Open));
-        assert_eq!(key_does(ListKey::Enter, false, false, 2), None);
-        assert_eq!(key_does(ListKey::F2, false, false, 1), Some(Rename));
-        assert_eq!(key_does(ListKey::F2, false, false, 0), None);
-        assert_eq!(key_does(ListKey::Escape, false, false, 0), Some(ClearSelection));
-        assert_eq!(key_does(ListKey::Char('F'), true, false, 0), Some(Filter));
-        assert_eq!(key_does(ListKey::Char('a'), true, false, 0), Some(SelectAll));
-        assert_eq!(key_does(ListKey::Char('a'), false, false, 0), Some(Type('a')));
-        assert_eq!(key_does(ListKey::Char('a'), false, true, 0), None);
-        assert_eq!(key_does(ListKey::Char('c'), true, false, 0), None);
+        assert_eq!(key_does(ListKey::Left, false, true, false, 0), Some(Back));
+        assert_eq!(key_does(ListKey::Right, false, true, false, 0), Some(Forward));
+        assert_eq!(key_does(ListKey::Right, false, false, false, 1), None);
+        assert_eq!(key_does(ListKey::Down, false, false, false, 0), Some(Move(1)));
+        assert_eq!(key_does(ListKey::Up, false, false, false, 0), Some(Move(-1)));
+        assert_eq!(key_does(ListKey::Up, true, false, false, 0), Some(FolderAbove));
+        assert_eq!(key_does(ListKey::Backspace, false, false, false, 2), Some(FolderAbove));
+        assert_eq!(key_does(ListKey::Backspace, true, false, false, 2), Some(Delete));
+        assert_eq!(key_does(ListKey::Backspace, true, false, false, 0), None);
+        assert_eq!(key_does(ListKey::Delete, false, false, false, 3), Some(Delete));
+        assert_eq!(key_does(ListKey::Delete, false, false, false, 0), None);
+        assert_eq!(key_does(ListKey::Enter, false, false, false, 1), Some(Open));
+        assert_eq!(key_does(ListKey::Enter, false, false, false, 2), None);
+        assert_eq!(key_does(ListKey::F2, false, false, false, 1), Some(Rename));
+        assert_eq!(key_does(ListKey::F2, false, false, false, 0), None);
+        assert_eq!(key_does(ListKey::Escape, false, false, false, 0), Some(ClearSelection));
+        // Windows' own: Shift selects on, Alt+Up goes up, F5 lists again, Shift+Del deletes.
+        assert_eq!(key_does(ListKey::Down, false, false, true, 1), Some(Extend(1)));
+        assert_eq!(key_does(ListKey::Up, false, false, true, 1), Some(Extend(-1)));
+        assert_eq!(key_does(ListKey::Home, false, false, false, 0), Some(MoveTo(0)));
+        assert_eq!(key_does(ListKey::End, false, false, true, 1), Some(ExtendTo(usize::MAX)));
+        assert_eq!(key_does(ListKey::Up, false, true, false, 0), Some(FolderAbove));
+        assert_eq!(key_does(ListKey::F5, false, false, false, 0), Some(Refresh));
+        assert_eq!(key_does(ListKey::Delete, false, false, true, 1), Some(Delete));
+        assert_eq!(key_does(ListKey::Char('F'), true, false, false, 0), Some(Filter));
+        assert_eq!(key_does(ListKey::Char('a'), true, false, false, 0), Some(SelectAll));
+        assert_eq!(key_does(ListKey::Char('a'), false, false, false, 0), Some(Type('a')));
+        assert_eq!(key_does(ListKey::Char('a'), false, true, false, 0), None);
+        assert_eq!(key_does(ListKey::Char('c'), true, false, false, 0), None);
     }
 
     #[test]

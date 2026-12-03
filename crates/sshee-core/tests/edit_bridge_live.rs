@@ -149,6 +149,14 @@ fn open_save_conflict_and_offline_against_a_real_sshd() {
     let remote_path = remote_path.to_string_lossy().into_owned();
 
     let ssh = SshTarget { destination: "web-7731".into(), extra_args: vec!["-F".into(), sshd.client_config().to_string_lossy().into_owned()], ..Default::default() };
+    // ---- a picture pasted into a terminal: over ssh, whole, into a private folder
+    let env = SshEnv::with_control_dir(dir.join("cm"));
+    let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &vec![7; 300_000]].concat();
+    let pasted = sshee_core::pictures::paste(&ssh, &env, png.clone()).unwrap();
+    println!("  pasted a picture to {pasted}");
+    assert_eq!(std::fs::read(&pasted).unwrap(), png);
+    std::fs::remove_file(&pasted).unwrap();
+
     let server = Arc::new(Server { target: Target::Ssh(ssh), env: SshEnv::with_control_dir(dir.join("cm")) });
 
     let (tx, rx) = channel();

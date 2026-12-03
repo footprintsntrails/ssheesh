@@ -244,7 +244,7 @@ pub fn view(s: &Shell, t: &'static Theme, _cx: &mut Cx<Shell>) -> El {
     // browser's new tab is its address bar.
     let mut search = row()
         .key("home-search")
-        .w(SEARCH_WIDTH)
+        .w_full()
         .max_w(SEARCH_WIDTH)
         .shrink()
         .h(44.0)

@@ -51,7 +51,7 @@ impl Shell {
 
     pub fn close_whats_new(&mut self, tx: &mut Tx) {
         self.screens.whats_new.releases.clear();
-        self.settle(tx);
+        self.settle_in_place(tx);
     }
 }
 

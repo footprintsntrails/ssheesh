@@ -74,6 +74,8 @@ impl Shell {
         pane.padding = (s.terminal_padding as f32).clamp(0.0, 28.0) / zoom;
         pane.family = schemes::terminal_family(&s.terminal_font, self.options.platform);
         pane.line_height = (s.terminal_line_height as f32).clamp(1.0, 2.0);
+        let speed = self.settings.more().scroll_speed;
+        pane.scroll_speed = if speed.is_finite() { speed.clamp(0.25, 5.0) } else { 1.0 };
         pane.cursor_shape = match s.cursor_style {
             CursorStyle::Block => CursorShape::Block,
             CursorStyle::Underline => CursorShape::Underline,

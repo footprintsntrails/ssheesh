@@ -127,7 +127,7 @@ impl Shell {
     /// "Skip", and Esc, at any page: nothing more is changed.
     pub fn skip_welcome(&mut self, tx: &mut Tx) {
         self.welcome_done();
-        self.settle(tx);
+        self.settle_in_place(tx);
     }
 
     /// One of the ways to bring servers in: "Add a server", at that list when there's one;

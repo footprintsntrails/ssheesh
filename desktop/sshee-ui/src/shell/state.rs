@@ -917,7 +917,7 @@ impl Shell {
     }
 
     /// [`Shell::settle`] for a change that goes nowhere (the sidebar shown or hidden, Settings
-    /// opened): a page over the tab's stays, and keeps the keyboard.
+    /// opened, a dialog or a menu closed): a page over the tab's stays, and keeps the keyboard.
     pub(crate) fn settle_in_place(&mut self, tx: &mut Tx) {
         self.sync_panes();
         self.sync_watch();
@@ -976,12 +976,13 @@ impl Shell {
         self.settle(tx);
     }
 
-    /// A click on a tab. One asleep (it let go of an unused connection) wakes, as a key in it
-    /// would. One whose connection dropped or ended doesn't connect by itself: its card says
-    /// what happened and waits for its Reconnect (or a key typed in it), as Settings →
-    /// Reconnect "Ask first" promises.
+    /// A click on a tab. One whose connection dropped or ended doesn't connect by itself: its
+    /// card says what happened and waits for its Reconnect (or a key typed in it). One asleep
+    /// (it let go of an unused connection) waits the same way when Settings → Reconnect says
+    /// "Ask me"; otherwise it wakes, as a key in it would.
     pub fn focus_tab(&mut self, id: TabId, tx: &mut Tx) {
-        let again = self.bench.tab(id).is_some_and(|t| t.link == Link::Asleep);
+        let ask = self.settings.get().reconnect_mode == sshee_app::model::ReconnectMode::Ask;
+        let again = !ask && self.bench.tab(id).is_some_and(|t| t.link == Link::Asleep);
         self.bench.focus(id);
         self.settle(tx);
         if again {

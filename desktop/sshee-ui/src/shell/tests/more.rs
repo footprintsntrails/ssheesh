@@ -702,7 +702,7 @@ const SHIFT: Mods = Mods { shift: true, ctrl: false, cmd: false, alt: false, log
 
 impl Window {
     /// A press at `from`, a drag to `to` and a release, with whatever modifiers are held.
-    fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+    pub(super) fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
         self.rt.pointer_down(from.0, from.1);
         self.rt.frame(1.0 / 60.0);
         for step in 1..=4 {
@@ -780,6 +780,26 @@ fn a_program_with_the_mouse_gets_the_drag_and_shift_selects() {
     assert_eq!(w.written(0), reports, "a Shift+drag reached the program");
     assert!(w.pane().view.borrow().selection.is_some());
     assert_eq!(copies(&tmux), ["hello"]);
+}
+
+/// OpenCode takes a click with a drag in it for a selection, and its button does nothing: a
+/// hand's tremble within a click isn't reported, not even over a cell's edge.
+#[test]
+fn a_click_that_trembles_reaches_the_program_as_a_click() {
+    let (mut w, _) = with_tmux();
+    w.click("server-1");
+    w.feed(0, b"[ Yes ]  [ No ]\r\n\x1b[?1003h\x1b[?1006h");
+    let (x, y) = w.cell(0, 2);
+    let clicks = |w: &Window| w.written(0).split('\u{1b}').filter(|r| !r.is_empty() && !r.starts_with("[<35;")).collect::<Vec<_>>().join(" ");
+    w.drag((x, y), (x + 1.0, y + 1.0));
+    assert_eq!(clicks(&w), "[<0;3;1M [<0;3;1m");
+    // From the cell's last point over its right edge and no further.
+    let edge = (x + w.cell(0, 3).0) / 2.0;
+    w.drag((edge - 0.5, y), (edge + 1.5, y));
+    assert_eq!(clicks(&w), "[<0;3;1M [<0;3;1m [<0;3;1M [<0;3;1m");
+    // A real drag is one.
+    w.drag((x, y), (x + 40.0, y));
+    assert!(clicks(&w).contains("[<32;"), "{}", clicks(&w));
 }
 
 #[test]
@@ -1067,7 +1087,7 @@ fn a_tab_dragged_onto_the_page_lands_beside_the_pane_under_it() {
 
 impl Window {
     /// A press on `from` and moves towards `to`, without the release: what the drag shows.
-    fn drag_to(&mut self, from: (f32, f32), to: (f32, f32)) {
+    pub(super) fn drag_to(&mut self, from: (f32, f32), to: (f32, f32)) {
         self.rt.pointer_down(from.0, from.1);
         self.rt.frame(1.0 / 60.0);
         for step in 1..=6 {
@@ -1442,5 +1462,45 @@ fn a_files_pane_in_a_split_opens_its_menus_under_the_pointer() {
         // Its "?" says what the server's well-known folders are.
         assert!(w.rect("places-about").is_some());
         assert_eq!(crate::screens::help::heard(&w.rt, "places").as_deref(), Some(crate::screens::help::PLACES));
+    }
+}
+
+/// tmux scrolls five lines for each report: a wheel's notch is one, whatever its pixels.
+#[test]
+fn a_notch_is_one_report_at_the_usual_scroll_speed() {
+    let (mut w, _) = with_tmux();
+    w.click("server-1");
+    w.feed(0, b"\x1b[?1002h\x1b[?1006h");
+    let (x, y) = w.cell(3, 5);
+    let notch = |w: &mut Window| {
+        w.rt.wheel_event(rune::WheelEvent::new(0.0, 100.0).precise(true).at(x, y));
+        w.settle();
+        w.written(0).matches("[<64;").count()
+    };
+    assert_eq!(notch(&mut w), 1);
+    let speed = |w: &mut Window, v: f64| w.rt.update(|s, tx| s.change_settings(tx, |st| st.set_more(|m| m.scroll_speed = v)));
+    speed(&mut w, 3.0);
+    assert_eq!(notch(&mut w), 4);
+    speed(&mut w, 0.5);
+    assert_eq!((notch(&mut w), notch(&mut w)), (4, 5));
+}
+
+#[test]
+fn a_scrolled_history_glides_to_its_place_and_not_under_reduced_motion() {
+    for animations in [true, false] {
+        let mut w = linux();
+        w.click("server-1");
+        w.rt.update(|s, tx| s.change_settings(tx, |st| st.set(|v| v.animations = animations)));
+        let lines: String = (0..300).map(|i| format!("line {i}\r\n")).collect();
+        w.feed(0, lines.as_bytes());
+        w.settle();
+        let (x, y) = w.cell(3, 5);
+        w.rt.wheel_event(rune::WheelEvent::new(0.0, 100.0).precise(true).at(x, y));
+        w.rt.frame(1.0 / 60.0);
+        w.rt.frame(1.0 / 60.0);
+        assert_eq!(w.rt.find("gliding").is_some(), animations);
+        w.wait(1.0);
+        assert!(w.rt.find("gliding").is_none());
+        assert_ne!(w.pane().view.borrow().display_offset, 0);
     }
 }

@@ -120,7 +120,7 @@ impl Shell {
 
     pub fn close_snippets(&mut self, tx: &mut Tx) {
         self.screens.snippets.close();
-        self.settle(tx);
+        self.settle_in_place(tx);
     }
 
     /// "New snippet", with `command` in it (the palette's typed command).

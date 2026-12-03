@@ -162,7 +162,7 @@ impl Shell {
         self.screens.server_menu.error = None;
         // A password typed and not saved goes (the field wipes it).
         self.screens.server_menu.password = TextEdit::default().secure();
-        self.settle(tx);
+        self.settle_in_place(tx);
     }
 
     /// Every server's look, picture and saved password, from the backend with each new list.
@@ -726,6 +726,7 @@ pub fn view(s: &Shell, t: &'static Theme, cx: &mut Cx<Shell>) -> Option<El> {
     };
     // At the pointer, pulled in from the window's far edges.
     let [w, h] = cx.layout_size("window").unwrap_or([crate::shell::SIZE.0, crate::shell::SIZE.1]);
+    let height = height.min(h - 16.0);
     let x = open.at.0.min(w - width - 8.0).max(8.0);
     let y = open.at.1.min(h - height - 8.0).max(8.0);
     let mut surface = popover(t, width)
@@ -733,7 +734,8 @@ pub fn view(s: &Shell, t: &'static Theme, cx: &mut Cx<Shell>) -> Option<El> {
         .label(format!("{shown} menu"))
         .absolute(x, y)
         .modal_tx(true, |s: &mut Shell, tx| s.close_server_menu(tx))
-        .child(page);
+        .max_h(h - 16.0)
+        .child(page.key("server-menu-page").shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }));
     if open.page == Page::Menu {
         surface = surface.role("menu").focusable(true).no_focus_ring().on_key(|s: &mut Shell, ev, tx| s.server_menu_key(ev, tx));
     }

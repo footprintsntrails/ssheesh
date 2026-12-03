@@ -158,7 +158,7 @@ impl Shell {
 
     pub fn close_container_menu(&mut self, tx: &mut Tx) {
         self.screens.rail_tree.menu = None;
-        self.settle(tx);
+        self.settle_in_place(tx);
     }
 
     /// A terminal into a container: a shell there, or its logs as they come.

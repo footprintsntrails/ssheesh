@@ -120,7 +120,7 @@ impl Shell {
 
     pub fn close_disk(&mut self, tx: &mut Tx) {
         self.screens.disk = State::default();
-        self.settle(tx);
+        self.settle_in_place(tx);
     }
 
     /// "Look again", and the first look: the disks and the folder on screen.

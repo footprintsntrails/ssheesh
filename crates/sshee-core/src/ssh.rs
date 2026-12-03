@@ -610,7 +610,15 @@ impl RemoteRun {
 /// words: what else the server prints (a login file that complains on every
 /// command, say) can't then be taken for them. Err only when ssh can't start.
 pub fn run_remote_fed(t: &SshTarget, env: &SshEnv, script: &str, stdin: Vec<u8>) -> Result<RemoteRun, OpError> {
-    let mut cmd = remote_command(t, env, script);
+    run_fed(remote_command(t, env, script), stdin)
+}
+
+/// `run_remote_fed` for a file's worth of input (see `transfer_command`).
+pub fn run_transfer_fed(t: &SshTarget, env: &SshEnv, script: &str, stdin: Vec<u8>) -> Result<RemoteRun, OpError> {
+    run_fed(transfer_command(t, env, script), stdin)
+}
+
+fn run_fed(mut cmd: Command, stdin: Vec<u8>) -> Result<RemoteRun, OpError> {
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(spawn_error)?;
     if let Some(mut pipe) = child.stdin.take() {
@@ -715,7 +723,7 @@ mod tests {
         });
         let mut writer = pair.master.take_writer().unwrap();
         let tmux = |args: &[&str]| {
-            let out = Command::new("tmux").env("TMUX_TMPDIR", &dir).args(args).output().unwrap();
+            let out = Command::new("tmux").env("TMUX_TMPDIR", &dir).env_remove("TMUX").args(args).output().unwrap();
             String::from_utf8_lossy(&out.stdout).into_owned()
         };
         // Waits for the question.
@@ -780,7 +788,7 @@ mod tests {
         });
         let mut writer = pair.master.take_writer().unwrap();
         let tmux = |args: &[&str]| {
-            let out = Command::new("tmux").env("TMUX_TMPDIR", &dir).args(args).output().unwrap();
+            let out = Command::new("tmux").env("TMUX_TMPDIR", &dir).env_remove("TMUX").args(args).output().unwrap();
             String::from_utf8_lossy(&out.stdout).into_owned()
         };
         let (mut all, start) = (Vec::new(), Instant::now());

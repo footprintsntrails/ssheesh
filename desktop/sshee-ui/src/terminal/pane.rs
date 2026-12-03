@@ -40,6 +40,12 @@ pub const COPY_SETTLE: f64 = 0.25;
 /// How long the cursor stays lit after a key before it blinks again.
 pub const BLINK_REST: f64 = 0.6;
 
+/// How far (points, each way) the pointer may travel in a press that is still a click for the
+/// program. A hand trembles: a move reported inside a click is a drag to the program, and one
+/// that selects text by dragging (OpenCode) then takes the click for a selection and its button
+/// does nothing.
+pub const CLICK_SLOP: f32 = 4.0;
+
 /// Half a blink: lit this long, then dark this long (xterm.js's 600 ms).
 pub const BLINK_HALF: f64 = 0.6;
 
@@ -87,6 +93,8 @@ pub struct PaneOptions {
     /// The space between the pane's edge and its cells, in points (Settings → Terminal →
     /// Padding, 0.10's `terminalPadding`).
     pub padding: f32,
+    /// How far the wheel scrolls (Settings → Terminal → Scroll speed), 1 being as usual.
+    pub scroll_speed: f64,
     /// The font, as a family list (Settings → Terminal → Font): the bundled JetBrains Mono
     /// unless another is picked.
     pub family: &'static str,
@@ -120,6 +128,7 @@ impl PaneOptions {
             reconnect_card: true,
             count_typing: false,
             padding: PADDING,
+            scroll_speed: 1.0,
             family: crate::fonts::TERMINAL_FAMILY,
             themes: [crate::theme::Theme::of(false), crate::theme::Theme::of(true)],
         }
@@ -135,8 +144,9 @@ enum Gesture {
     Reveal(usize, u16),
     /// Selecting here.
     Select { moved: bool },
-    /// Reporting this button's press, moves and release to the program.
-    Report(MouseButton),
+    /// Reporting this button's press, moves and release to the program. Pressed at (line,
+    /// col); `dragged` once the pointer went past a click's tremble ([`CLICK_SLOP`]).
+    Report { button: MouseButton, at: (usize, u16), dragged: bool },
     /// A press the terminal ignores (the middle button when the program doesn't want the
     /// mouse): its moves and release too.
     Ignore,
@@ -168,6 +178,10 @@ pub struct TermPane {
     reporter: MouseReporter,
     wheel: WheelLines,
     wheel_reports: WheelLines,
+    /// The part of a wheel report left over at this scroll speed.
+    wheel_part: f64,
+    /// Reduce Motion (the system's or Settings'): nothing glides.
+    pub(crate) calm: Cell<bool>,
     /// The session's status, as its link last told it.
     pub status: LinkStatus,
     /// The pointer is over a secret a click shows.
@@ -256,6 +270,8 @@ impl TermPane {
             reporter: MouseReporter::new(),
             wheel: WheelLines::history(),
             wheel_reports: WheelLines::new(),
+            wheel_part: 0.0,
+            calm: Cell::new(false),
             status: LinkStatus::Idle,
             hover_secret: false,
             blink_rest: None,
@@ -536,6 +552,11 @@ impl TermPane {
             }
         }
         changed |= self.pull(tx);
+        // The way a wheel's scroll has left to glide, a step a frame.
+        if self.view.borrow_mut().glide.step(clock) {
+            changed = true;
+            tx.wake_after(Duration::ZERO);
+        }
         changed |= self.poll_overlays(clock, tx);
         changed |= self.blink(clock, tx);
         changed |= self.place_anchor(clock, tx);
@@ -647,7 +668,16 @@ impl TermPane {
                     meter.borrow_mut().snapshot(frame.last_output, now);
                 }
                 let history = frame.history;
-                self.view.borrow_mut().intake(frame);
+                {
+                    let mut view = self.view.borrow_mut();
+                    view.glide.at(self.clock);
+                    view.intake(frame);
+                    if self.calm.get() {
+                        view.glide.stop();
+                    } else if view.glide.moving() {
+                        tx.wake_after(Duration::ZERO);
+                    }
+                }
                 self.frames += 1;
                 self.count_frame(history);
                 true
@@ -710,12 +740,8 @@ impl TermPane {
         if self.card_key(ev, tx) {
             return true;
         }
-        // A pane that let go of its connection wakes when a key is typed (`may_send`); one
-        // that dropped connects again at once.
-        if self.status.wants_reconnect() && self.status != LinkStatus::Asleep {
-            self.link.reconnect();
-        }
         if let Some(text) = typed_run(ev) {
+            self.knock();
             let modes = self.view.borrow().modes;
             let text = typed_text(text, modes.bracketed_paste);
             self.send(text.as_bytes(), Some(Via::Key), tx);
@@ -752,7 +778,10 @@ impl TermPane {
         let modes = self.view.borrow().modes;
         let rows = self.size().rows as i32;
         match terminal_key(&k, &KeyOptions::new(self.platform, &modes)) {
-            KeyAction::Send(s) => self.send(s.as_bytes(), Some(Via::Key), tx),
+            KeyAction::Send(s) => {
+                self.knock();
+                self.send(s.as_bytes(), Some(Via::Key), tx);
+            }
             // Through tmux's history where the history is tmux's (`scrollbar.rs`).
             KeyAction::PageUp => self.scroll_by(rows, tx),
             KeyAction::PageDown => self.scroll_by(-rows, tx),
@@ -765,6 +794,15 @@ impl TermPane {
         true
     }
 
+    /// A key typed in a pane whose connection dropped connects it again at once (one that let
+    /// go of its connection wakes in `may_send`). Only a key that types: copying what's on
+    /// screen or paging through it isn't asking for the connection back.
+    fn knock(&self) {
+        if self.status.wants_reconnect() && self.status != LinkStatus::Asleep {
+            self.link.reconnect();
+        }
+    }
+
     /// Keys taken before Rune's own handling: Linux's Ctrl+V, which Rune would make a paste,
     /// and Return and Escape while Rune's composition state is stale (#602, `ime.rs`).
     pub fn physical(&mut self, input: &PhysicalInput, tx: &mut Tx) -> bool {
@@ -774,6 +812,7 @@ impl TermPane {
             // period, and its K where QWERTY has V (Ctrl+K must stay ^K). `key_base` reaches
             // this handler through Rune's patch (desktop/vendor/rune.patch).
             if self.platform == Platform::Other && is_linux_ctrl_v(key, mods, tx.key_base()) {
+                self.knock();
                 self.send(b"\x16", Some(Via::Key), tx);
                 return true;
             }
@@ -782,6 +821,7 @@ impl TermPane {
             if let Some(k) = guarded_key(input) {
                 let modes = self.view.borrow().modes;
                 if let KeyAction::Send(s) = terminal_key(&k, &KeyOptions::new(self.platform, &modes)) {
+                    self.knock();
                     self.send(s.as_bytes(), Some(Via::Key), tx);
                 }
                 return true;
@@ -835,10 +875,15 @@ impl TermPane {
         let html = content.html().unwrap_or("");
         let text = pasted_text(content.text(), &uri_list(content, html), html);
         if text.is_empty() {
-            let picture = content.image().is_some() || !content.files().is_empty();
-            if picture && self.over.session.on_server {
-                // The picture is on this computer, not the server: nothing to paste there.
-                self.say_for(sshee_app::prompts::PICTURE_PASTE, 4.0, tx);
+            if self.over.session.on_server {
+                // On this computer, not the server: a picture is sent there. A copied file was
+                // copied some time ago, maybe by another program, and isn't sent without a
+                // question (a drop asks).
+                if !content.files().is_empty() {
+                    self.say_for(sshee_app::prompts::FILE_PASTE, 4.0, tx);
+                } else if let Some(picture) = content.image() {
+                    self.send_picture(picture.png(), tx);
+                }
             } else if content.image().is_some() && modes.bracketed_paste {
                 // A picture alone here: an empty bracketed paste, so an agent reads the
                 // clipboard itself.
@@ -846,12 +891,20 @@ impl TermPane {
             }
             return;
         }
-        self.send(paste(&text, modes.bracketed_paste).as_bytes(), Some(Via::Paste), tx);
+        self.paste_text(&text, tx);
+    }
+
+    /// Text goes to the program as a paste, its keys taken out.
+    pub(super) fn paste_text(&mut self, text: &str, tx: &mut Tx) {
+        self.knock();
+        let modes = self.view.borrow().modes;
+        self.send(paste(text, modes.bracketed_paste).as_bytes(), Some(Via::Paste), tx);
     }
 
     /// Typed text that came whole (an input method's commit): a line break in it makes it a
     /// paste.
     fn type_text(&mut self, text: &str, via: Via, tx: &mut Tx) {
+        self.knock();
         let modes = self.view.borrow().modes;
         self.send(typed_text(text, modes.bracketed_paste).as_bytes(), Some(via), tx);
     }
@@ -929,7 +982,7 @@ impl TermPane {
                     // does nothing (pasting the primary selection is for later).
                     self.gesture = if mouse_goes_to_program(&modes, mods.shift, self.platform) {
                         self.mouse_report(line, col, MouseAction::Press(button), mods, tx);
-                        Gesture::Report(button)
+                        Gesture::Report { button, at: (line, col), dragged: false }
                     } else {
                         Gesture::Ignore
                     };
@@ -945,7 +998,7 @@ impl TermPane {
                     return;
                 }
                 if mouse_goes_to_program(&modes, mods.shift, self.platform) {
-                    self.gesture = Gesture::Report(MouseButton::Left);
+                    self.gesture = Gesture::Report { button: MouseButton::Left, at: (line, col), dragged: false };
                     self.mouse_report(line, col, MouseAction::Press(MouseButton::Left), mods, tx);
                     return;
                 }
@@ -973,7 +1026,14 @@ impl TermPane {
                     self.gesture = Gesture::Select { moved: true };
                     self.pull(tx);
                 }
-                Gesture::Report(b) => {
+                Gesture::Report { button: b, at, dragged } => {
+                    if !dragged {
+                        // Still a click: in its cell, or only a tremble over the cell's edge.
+                        if (line, col) == at || d.dx.abs().max(d.dy.abs()) <= CLICK_SLOP {
+                            return;
+                        }
+                        self.gesture = Gesture::Report { button: b, at, dragged: true };
+                    }
                     let modes = self.view.borrow().modes;
                     if matches!(modes.mouse, MouseProtocol::Drag | MouseProtocol::Any) {
                         self.mouse_report(line, col, MouseAction::Move(b), mods, tx);
@@ -997,7 +1057,12 @@ impl TermPane {
                         self.copy_due = Some(self.clock + COPY_SETTLE);
                         tx.wake_after(Duration::from_secs_f64(COPY_SETTLE));
                     }
-                    Gesture::Report(b) => self.mouse_report(line, col, MouseAction::Release(b), mods, tx),
+                    Gesture::Report { button, at, dragged } => {
+                        // A click ends where it began.
+                        let far = d.dx.abs().max(d.dy.abs()) > CLICK_SLOP;
+                        let (line, col) = if dragged || far { (line, col) } else { at };
+                        self.mouse_report(line, col, MouseAction::Release(button), mods, tx);
+                    }
                     _ => {}
                 }
             }
@@ -1048,19 +1113,39 @@ impl TermPane {
         // Rune's dy > 0 moves content down: the view goes up into the history.
         let dy = if w.dy == 0.0 && w.mods.shift { w.dx } else { w.dy };
         let delta = wheel_delta(dy, w.precise, self.platform);
+        let speed = self.options.scroll_speed;
+        self.clock = tx.clock();
+        self.view.borrow_mut().glide.wheel(self.clock);
         let fast = w.mods.alt || w.mods.ctrl;
         let size = self.size();
         let modes = self.view.borrow().modes;
         let program = mouse_goes_to_program(&modes, w.mods.shift, self.platform);
         if program {
             let lines = self.wheel_reports.lines(delta, f64::from(m.cell_h), size.rows, fast);
+            if lines == 0 {
+                return true;
+            }
+            // One report an event, as xterm.js sent: tmux scrolls five lines for each, and a
+            // Windows notch of 100 pixels is four or five lines' worth.
+            let most = if fast { WheelLines::FAST as i32 } else { 1 };
+            if (self.wheel_part < 0.0) != (lines < 0) {
+                self.wheel_part = 0.0;
+            }
+            self.wheel_part += f64::from(lines.clamp(-most, most)) * speed;
+            let reports = self.wheel_part.trunc();
+            self.wheel_part -= reports;
             let Some((line, col, _)) = self.cell_at(w.x, w.y) else { return true };
             let action = if lines < 0 { MouseAction::WheelUp } else { MouseAction::WheelDown };
-            for _ in 0..lines.unsigned_abs() {
+            for _ in 0..reports.abs() as u32 {
                 self.mouse_report(line, col, action, w.mods, tx);
             }
             return true;
         }
+        let delta = match delta {
+            WheelDelta::Pixels(d) => WheelDelta::Pixels(d * speed),
+            WheelDelta::Lines(d) => WheelDelta::Lines(d * speed),
+            WheelDelta::Pages(d) => WheelDelta::Pages(d * speed),
+        };
         let lines = self.wheel.lines(delta, f64::from(m.cell_h), size.rows, fast);
         if lines == 0 {
             return true;

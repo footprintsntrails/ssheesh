@@ -38,6 +38,7 @@ use crate::icons::{icon, Icon};
 use crate::kit::chip::{env_chip, env_color};
 use crate::kit::rail::{rail_button, RailState};
 use crate::kit::ringed_dot;
+use crate::kit::scroll_bar::ScrollBars;
 use crate::screens::rail_tree;
 use crate::theme::{self, Frame, Theme};
 
@@ -288,6 +289,11 @@ pub(crate) fn rail(s: &Shell, t: &'static Theme) -> El {
     let dragged = s.rail.server.as_ref().filter(|g| g.moved);
     let mark_width = if wide { width - 16.0 } else { theme::RAIL_BUTTON };
     let mut others = 0;
+    // The servers scroll when they're many, and the buttons under them stay.
+    let mut list = col().key("rail-servers").w_full().gap(3.0).grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false });
+    if !wide {
+        list = list.items_center();
+    }
     for (i, server) in s.bench.servers().iter().enumerate() {
         let key = server.key();
         let selected = current == Some(key.as_str());
@@ -297,7 +303,7 @@ pub(crate) fn rail(s: &Shell, t: &'static Theme) -> El {
         let mine = dragged.is_some_and(|g| g.key == key);
         if !mine {
             if dragged.is_some_and(|g| g.to == Some(others)) {
-                rail = rail.child(drop_mark(t, mark_width));
+                list = list.child(drop_mark(t, mark_width));
             }
             others += 1;
         }
@@ -334,20 +340,20 @@ pub(crate) fn rail(s: &Shell, t: &'static Theme) -> El {
             // Lifted off the list, under the pointer exactly, over everything.
             b = b.offset(0.0, drag.dy).offset_motion(rune::Anim::INSTANT).raise().fill(t.pop).shadow(6.0, 18.0, rune::Color::BLACK.alpha(if t.dark { 0.45 } else { 0.2 }));
         }
-        rail = rail.child(b);
+        list = list.child(b);
         // Its tabs, when they go under each server; then its containers, when its tree is open.
         if wide {
-            rail = rail.children(rail_tree::tabs(s, t, i, &server.key(), TAB_BRANCH));
-            rail = rail.children(rail_tree::tree(s, t, i, &server.key(), TREE_INDENT));
+            list = list.children(rail_tree::tabs(s, t, i, &server.key(), TAB_BRANCH));
+            list = list.children(rail_tree::tree(s, t, i, &server.key(), TREE_INDENT));
         } else {
-            rail = rail.children(rail_tree::rail_tabs(s, t, i, &server.key()));
+            list = list.children(rail_tree::rail_tabs(s, t, i, &server.key()));
         }
     }
     if dragged.is_some_and(|g| g.to == Some(others)) {
-        rail = rail.child(drop_mark(t, mark_width));
+        list = list.child(drop_mark(t, mark_width));
     }
     if !wide {
-        rail = rail.child(rail_button(t, Icon::Plus, "Add a server", RailState::Plain, false).key("add-server").help_side(side).on_press_tx(|s: &mut Shell, tx| s.open_add_server(tx)));
+        list = list.child(rail_button(t, Icon::Plus, "Add a server", RailState::Plain, false).key("add-server").help_side(side).on_press_tx(|s: &mut Shell, tx| s.open_add_server(tx)));
     }
     // New hosts in ~/.ssh/config: a quiet note, not a dialog (0.10's `ConfigNotice`).
     let new = s.screens.home.config_new;
@@ -365,7 +371,7 @@ pub(crate) fn rail(s: &Shell, t: &'static Theme) -> El {
                 ),
             )
         };
-        rail = rail.child(note.key("config-new").help(words.clone()).help_side(side).label(words).on_press_tx(|s: &mut Shell, tx| s.review_config(tx)));
+        list = list.child(note.key("config-new").help(words.clone()).help_side(side).label(words).on_press_tx(|s: &mut Shell, tx| s.review_config(tx)));
     }
     let tor = match s.bench.tor() {
         Tor::Off => RailState::Plain,
@@ -385,7 +391,7 @@ pub(crate) fn rail(s: &Shell, t: &'static Theme) -> El {
             .help(with_keys(s, "Settings", Shortcut::Settings))
             .on_press_tx(|s: &mut Shell, tx| s.toggle_settings(tx)),
     ];
-    rail = rail.child(spacer());
+    rail = rail.child(list.scroll_bars(t));
     // In a row at the foot of the list, its tooltips open above it; in the rail, beside it.
     let foot = foot.map(|b| b.help_side(if wide { Side::Top } else { side }));
     rail = if wide { rail.child(row().key("rail-foot").gap(2.0).children(foot)) } else { rail.children(foot) };

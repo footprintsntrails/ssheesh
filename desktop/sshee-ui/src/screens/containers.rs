@@ -35,6 +35,9 @@ const TOOLBAR: f32 = 40.0;
 const ROW: f32 = 44.0;
 const STATUS_W: f32 = 168.0;
 const PORTS_W: f32 = 172.0;
+/// The pane's widths from which the ports and the status have room beside the name.
+const PORTS_FROM: f32 = 860.0;
+const STATUS_FROM: f32 = 640.0;
 /// The buttons under the pointer: a fixed width, so every row's columns line up.
 const ACTIONS_W: f32 = 232.0;
 
@@ -49,6 +52,8 @@ pub struct State {
     asked: Option<f64>,
     /// The empty list's guide to a first container is open.
     guide: bool,
+    /// The pane's width, as last laid out (0: not yet).
+    width: f32,
 }
 
 fn ask(s: &mut Shell, tab: TabId, want: Want) {
@@ -255,6 +260,8 @@ fn container_row(s: &Shell, id: TabId, t: &'static Theme, n: usize, r: &Row) -> 
         // An unhealthy container is an error; the rest is said quietly.
         status = status.child(text(health_word(h)).font(theme::NOTE).color(if h == Health::Unhealthy { t.red } else { t.l2 }).single_line());
     }
+    let width = s.screens.containers.get(&id).map_or(0.0, |st| st.width);
+    let room = |from: f32| width <= 0.0 || width >= from;
     let ports = r.ports.join(", ");
     let mut actions = row().key(format!("ctr-{n}-actions")).w(ACTIONS_W).justify_end().gap(4.0).items_center().group_opacity(0.0, 1.0);
     let cid = r.id.clone();
@@ -278,7 +285,7 @@ fn container_row(s: &Shell, id: TabId, t: &'static Theme, n: usize, r: &Row) -> 
     }
     let open = cid.clone();
     let shell_first = r.can_shell;
-    row()
+    let mut line = row()
         .key(format!("ctr-{n}"))
         .h(ROW)
         .mx(6.0)
@@ -298,10 +305,14 @@ fn container_row(s: &Shell, id: TabId, t: &'static Theme, n: usize, r: &Row) -> 
                 .gap(1.0)
                 .child(text(s.text_shown(&r.name).into_owned()).font(theme::TAB_NAME).color(name_ink).single_line().truncate())
                 .child(text(s.text_shown(&r.image).into_owned()).font(theme::SMALL).color(t.l2).single_line().truncate()),
-        )
-        .child(status)
-        .child(el().w(PORTS_W).child(text(ports).font(theme::LIST_NUMBER).color(t.l2).single_line().truncate()))
-        .child(actions)
+        );
+    if room(STATUS_FROM) {
+        line = line.child(status);
+    }
+    if room(PORTS_FROM) {
+        line = line.child(el().w(PORTS_W).child(text(ports).font(theme::LIST_NUMBER).color(t.l2).single_line().truncate()));
+    }
+    line.child(actions)
         // Double-click: inside it while it runs, else its logs (0.10 opened a shell on a click).
         .on_double_press_tx(move |s: &mut Shell, tx| open_into(s, id, &open, if shell_first { ContainerRun::Shell } else { ContainerRun::Logs }, tx))
 }
@@ -438,7 +449,12 @@ fn guide_command(s: &Shell, id: TabId, t: &'static Theme, command: &str, key: &s
 /// The tab's page.
 pub fn view(s: &Shell, tab: &Tab, t: &'static Theme, _cx: &mut Cx<Shell>) -> El {
     let id = tab.id;
-    let mut pane = col().key("containers").w_full().h_full().child(toolbar(s, id, t));
+    let mut pane = col().key("containers").w_full().h_full().child(toolbar(s, id, t)).on_layout_tx(move |s: &mut Shell, [_, _, w, _], tx| {
+        match s.screens.containers.get_mut(&id).filter(|st| st.width != w) {
+            Some(st) => st.width = w,
+            None => tx.live_only(),
+        }
+    });
     let Some(board) = s.screens.containers.get(&id).map(|st| &st.board) else { return pane };
     if board.is_first_look() {
         // Not looked yet: the shape of a list, so nothing jumps when it comes.

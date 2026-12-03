@@ -195,7 +195,7 @@ impl Shell {
 
     pub fn close_tor(&mut self, tx: &mut Tx) {
         self.screens.tor.open = false;
-        self.settle(tx);
+        self.settle_in_place(tx);
     }
 
     /// The sidebar's onion and the top bar's: a click (or Return, or Space) opens the popover,

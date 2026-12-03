@@ -210,7 +210,7 @@ impl Shell {
     /// Closes it; what was typed is gone (the password's text is wiped by its field).
     pub fn close_add_server(&mut self, tx: &mut Tx) {
         self.screens.add_server = State::default();
-        self.settle(tx);
+        self.settle_in_place(tx);
     }
 
     /// "Add and connect", and Return in any field.

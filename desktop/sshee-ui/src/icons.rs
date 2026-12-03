@@ -569,6 +569,8 @@ pub enum LogoFace {
     Open,
     Blink,
     Wink,
+    /// `~_~`: waiting, the loader's ([`logo_loader`]).
+    Waiting,
 }
 
 /// The app's mark, `size` points square: 0.10's logo, shape for shape and colour for colour
@@ -582,96 +584,41 @@ pub fn logo_face(size: f32, eyes: LogoFace) -> El {
     logo_frame(size, vec![canvas(logo_layer(size, true, Some(eyes), true))])
 }
 
-/// The logo thinking, `size` points square: the loader everywhere something is on its way (a
-/// page waiting for its first look, a tab connecting, a row at work). It reads as "working on
-/// it" in the logo's own drawing: the title band's three dots light up in the logo's green one
-/// after another, as a typing "…" does, while the eyes, now two square pupils, glance up to one
-/// side and then the other under a raised eyebrow, and the green cursor of a mouth sits to
-/// one side ("hmm?"); under 24 points, where those would be smudges, the logo keeps its own
-/// face and only the dots move ([`small_loader`]). All are
-/// loops on Rune's render clock: frames only while it's on screen, none from the view. Under
-/// Reduce Motion Rune holds them still: the first dot lit, the eyes up to the left.
+/// The logo at work, `size` points square: the loader everywhere something is on its way (a
+/// page waiting for its first look, a tab connecting, a row at work). It is the logo's
+/// face with its eyes at rest, `~_~`, its green cursor blinking as a terminal's does while it waits, and
+/// the title band's three dots lit one after another, as a typing "…" is. The cursor carries
+/// the motion at every size (3.6 by 1.5 points at 14); the dots join in where they're big
+/// enough to see (under a point across at 14). Both are loops on Rune's render clock: frames
+/// only while it's on screen, none from the view. Under Reduce Motion Rune holds them still:
+/// the cursor on, the first dot lit.
 pub fn logo_loader(size: f32) -> El {
-    if size < THINKING_FROM {
-        return small_loader(size);
-    }
     // The dots: each lit for its third of the round, fading in and out a little.
     const DOT0: &[(f32, f32)] = &[(0.0, 1.0), (0.28, 1.0), (0.36, 0.0), (0.92, 0.0), (1.0, 1.0)];
     const DOT1: &[(f32, f32)] = &[(0.0, 0.0), (0.28, 0.0), (0.36, 1.0), (0.61, 1.0), (0.69, 0.0), (1.0, 0.0)];
     const DOT2: &[(f32, f32)] = &[(0.0, 0.0), (0.61, 0.0), (0.69, 1.0), (0.92, 1.0), (1.0, 0.0)];
-    // The eyes: up to the left half the round, up to the right the other half.
-    const LEFT: &[(f32, f32)] = &[(0.0, 1.0), (0.44, 1.0), (0.5, 0.0), (0.94, 0.0), (1.0, 1.0)];
-    const RIGHT: &[(f32, f32)] = &[(0.0, 0.0), (0.44, 0.0), (0.5, 1.0), (0.94, 1.0), (1.0, 0.0)];
-    let dots = |stops, still| Cycle { period: 1.2, phase: 0.0, stops, still, fps: Cycle::DISPLAY_RATE };
-    let eyes = |stops, still| Cycle { period: 2.4, phase: 0.0, stops, still, fps: Cycle::DISPLAY_RATE };
-    logo_frame(
-        size,
-        vec![
-            canvas(logo_layer(size, true, None, false)),
-            canvas(thinking_layer(size, Thinking::Dot(0))).cycle(dots(DOT0, 1.0)),
-            canvas(thinking_layer(size, Thinking::Dot(1))).cycle(dots(DOT1, 0.0)),
-            canvas(thinking_layer(size, Thinking::Dot(2))).cycle(dots(DOT2, 0.0)),
-            canvas(thinking_layer(size, Thinking::Eyes(-1.0))).cycle(eyes(LEFT, 1.0)),
-            canvas(thinking_layer(size, Thinking::Eyes(1.0))).cycle(eyes(RIGHT, 0.0)),
-            canvas(thinking_layer(size, Thinking::Mouth)),
-        ],
-    )
-}
-
-/// Smaller than this, the thinking face's pupils and eyebrow are a pixel or two and read as
-/// smudges: [`small_loader`] draws the logo as it is, with its dots lighting in turn.
-const THINKING_FROM: f32 = 24.0;
-
-/// The loader in a tab, a list's line or beside a word: the logo's own face, and its three
-/// title-band dots lit one after another, as a typing "…" is.
-fn small_loader(size: f32) -> El {
-    const DOT0: &[(f32, f32)] = &[(0.0, 1.0), (0.28, 1.0), (0.36, 0.0), (0.92, 0.0), (1.0, 1.0)];
-    const DOT1: &[(f32, f32)] = &[(0.0, 0.0), (0.28, 0.0), (0.36, 1.0), (0.61, 1.0), (0.69, 0.0), (1.0, 0.0)];
-    const DOT2: &[(f32, f32)] = &[(0.0, 0.0), (0.61, 0.0), (0.69, 1.0), (0.92, 1.0), (1.0, 0.0)];
+    // The cursor: on half the round and off the other half, with a short fade each way.
+    const CURSOR: &[(f32, f32)] = &[(0.0, 1.0), (0.46, 1.0), (0.54, 0.0), (0.92, 0.0), (1.0, 1.0)];
     let dots = |stops, still| Cycle { period: 1.2, phase: 0.0, stops, still, fps: Cycle::DISPLAY_RATE };
     logo_frame(
         size,
         vec![
-            canvas(logo_layer(size, true, Some(LogoFace::Open), true)),
-            canvas(thinking_layer(size, Thinking::Dot(0))).cycle(dots(DOT0, 1.0)),
-            canvas(thinking_layer(size, Thinking::Dot(1))).cycle(dots(DOT1, 0.0)),
-            canvas(thinking_layer(size, Thinking::Dot(2))).cycle(dots(DOT2, 0.0)),
+            canvas(logo_layer(size, true, Some(LogoFace::Waiting), false)),
+            canvas(lit_dot(size, 0)).cycle(dots(DOT0, 1.0)),
+            canvas(lit_dot(size, 1)).cycle(dots(DOT1, 0.0)),
+            canvas(lit_dot(size, 2)).cycle(dots(DOT2, 0.0)),
+            canvas(logo_layer(size, false, None, true)).cycle(Cycle { period: 1.0, phase: 0.0, stops: CURSOR, still: 1.0, fps: Cycle::DISPLAY_RATE }),
         ],
     )
 }
 
-/// A piece of the thinking logo ([`logo_loader`]).
-#[derive(Clone, Copy)]
-enum Thinking {
-    /// The `n`th title-band dot, lit in the logo's green.
-    Dot(usize),
-    /// The eyes as square pupils looking up and to the left (-1) or the right (1).
-    Eyes(f32),
-    /// The cursor mouth, short and to one side.
-    Mouth,
-}
-
-/// A thinking piece drawn on the logo's own grid (a 184-unit square from (8, 8)).
-fn thinking_layer(size: f32, piece: Thinking) -> Shape {
+/// The `n`th title-band dot of [`logo_loader`], lit in the logo's green, on the logo's own
+/// grid (a 184-unit square from (8, 8)).
+fn lit_dot(size: f32, n: usize) -> Shape {
     let fit = Fit::square(8.0, 8.0, 184.0, size);
-    let at = |p: [f32; 2]| [p[0] * fit.scale + fit.dx, p[1] * fit.scale + fit.dy];
-    let hex = |h: &str| rune::color::hex(h).expect("a colour written here");
-    let (eye, green) = (hex("#f2f0ea"), hex("#4eba65"));
-    let rect = |x: f32, y: f32, w: f32, h: f32| vec![at([x, y]), at([x + w, y]), at([x + w, y + h]), at([x, y + h])];
-    match piece {
-        Thinking::Dot(n) => {
-            let cx = [35.0, 52.0, 69.0][n.min(2)];
-            Shape::new().fill_path(&svg::path(&data(Oval(cx, 27.0, 5.5, 5.5)), fit), green)
-        }
-        Thinking::Eyes(side) => {
-            // Square pupils, as wide as the open eye's stroke, where the chevrons' points were,
-            // moved up and to the side.
-            let (dx, dy) = (side * 12.0, -16.0);
-            Shape::new().fill(rect(36.0 + dx, 102.0 + dy, 24.0, 24.0), eye).fill(rect(140.0 + dx, 102.0 + dy, 24.0, 24.0), eye)
-        }
-        // A short mouth to one side, and the right eyebrow raised on a slant: "hmm?"
-        Thinking::Mouth => Shape::new().fill(rect(100.0, 140.0, 30.0, 20.0), green).fill(vec![at([134.0, 66.0]), at([172.0, 56.0]), at([172.0, 70.0]), at([134.0, 80.0])], eye),
-    }
+    let green = rune::color::hex("#4eba65").expect("a colour written here");
+    let cx = [35.0, 52.0, 69.0][n.min(2)];
+    Shape::new().fill_path(&svg::path(&data(Oval(cx, 27.0, 5.5, 5.5)), fit), green)
 }
 
 /// The logo's drawing, `size` points square: its title band and three dots, its eyes as
@@ -690,7 +637,13 @@ fn logo_layer(size: f32, band: bool, eyes: Option<LogoFace>, mouth: bool) -> Sha
             face = face.fill_path(&svg::path(&data(Oval(cx, 27.0, 5.5, 5.5)), fit), dot);
         }
     }
-    if let Some(eyes) = eyes {
+    if eyes == Some(LogoFace::Waiting) {
+        // Each eye a tilde, about as wide as the chevron it stands for.
+        for x in [29.0, 127.0] {
+            let d = format!("M{x} 117C{} 101 {} 100 {} 109S{} 118 {} 102", x + 6.0, x + 14.0, x + 22.0, x + 37.0, x + 44.0);
+            face = face.stroke_path(&svg::path(&d, fit), 14.0 * fit.scale, LineCap::Round, eye);
+        }
+    } else if let Some(eyes) = eyes {
         // A shut eye: 0.10's `M32 112 L61 112`, a 20-unit line with square ends.
         let shut = |x0: f32, x1: f32| rect(x0 - 10.0, 102.0, x1 - x0 + 20.0, 20.0);
         face = match eyes {

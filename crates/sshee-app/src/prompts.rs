@@ -221,9 +221,26 @@ pub fn typed_cd(dir: &str, shell: Shell, next: Option<&str>) -> Option<String> {
 /// What a terminal says when a folder can't be typed.
 pub const UNTYPABLE_FOLDER: &str = "Can't open it in this folder: its name has control characters in it, which a terminal would take as keystrokes.";
 
-/// What a pasted picture says in a server's terminal: there is no file to type, and the
-/// picture isn't on the server.
-pub const PICTURE_PASTE: &str = "A picture can't be pasted into a server's terminal. Drag its file in instead.";
+/// A copied file pasted into a server's terminal: it's on this computer, not the server.
+pub const FILE_PASTE: &str = "A copied file can't be pasted into a server's terminal. Drag it in instead.";
+
+/// While a pasted picture is on its way to the server.
+pub const PICTURE_SENDING: &str = "Sending the picture…";
+
+/// It's there, and its path is in the terminal.
+pub const PICTURE_SENT: &str = "The picture is on the server";
+
+/// A picture pasted where nothing takes it: no connection, a container, a password prompt.
+pub const PICTURE_NOWHERE: &str = "A picture can't be pasted here now.";
+
+/// Sending it failed, and why.
+pub fn picture_failed(why: &str) -> String {
+    format!("Couldn't send the picture: {why}")
+}
+
+/// It's on the server, but its path couldn't go into the terminal any more. (Without the
+/// path itself: a home folder names its user.)
+pub const PICTURE_WAITS: &str = "The picture is on the server, in ~/.cache/ssheesh/pictures";
 
 /// The note while a clicked path is looked for on the server, past a moment.
 pub fn looking_for(path: &str) -> String {

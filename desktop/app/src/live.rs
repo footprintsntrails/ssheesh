@@ -1062,8 +1062,12 @@ impl TermLink for LiveLink {
         };
         let durable = ssh && self.0.durable.load(Ordering::Relaxed);
         let needs_tmux = matches!(ask, Ask::Rows | Ask::History { .. } | Ask::Scroll { .. } | Ask::Cwd | Ask::PaneInfo);
-        let needs_server = matches!(ask, Ask::FindPath { .. } | Ask::Agents);
+        let needs_server = matches!(ask, Ask::FindPath { .. } | Ask::Agents | Ask::Picture(_));
         if (needs_tmux && !durable) || (needs_server && !ssh) {
+            return false;
+        }
+        // The program in a container's terminal doesn't see the server's files.
+        if matches!(ask, Ask::Picture(_)) && self.0.run.is_some() {
             return false;
         }
         let (env, key, inner) = (self.0.env.clone(), self.0.key.clone(), self.0.clone());
@@ -1083,6 +1087,13 @@ impl TermLink for LiveLink {
                 Ask::Look { path } => Some(Reply::Looked(look(&target, &env, &path, &failed))),
                 Ask::FindPath { path, cwd } => sshee_core::files::find_path(&target, &env, &path, &cwd).map_err(ok).ok().map(Reply::Found),
                 Ask::PaneInfo => sshee_core::agents::pane_info(&target, &env, &key).map_err(ok).ok().map(|i| Reply::PaneInfo { idle: i.idle, cwd: i.cwd }),
+                Ask::Picture(picture) => match &target {
+                    Target::Ssh(t) => Some(Reply::Picture(sshee_core::pictures::paste(t, &env, picture.0).map_err(|e| {
+                        failed(&e);
+                        e.message
+                    }))),
+                    _ => None,
+                },
                 Ask::Agents => sshee_core::agents::detect(&target, &env).map_err(ok).ok().map(Reply::Agents),
             };
             done(reply);

@@ -107,7 +107,7 @@ impl Shell {
 
     pub fn close_recipes(&mut self, tx: &mut Tx) {
         self.screens.recipes.close();
-        self.settle(tx);
+        self.settle_in_place(tx);
     }
 
     /// Shows a recipe (or the list), its fields filled as they were left.

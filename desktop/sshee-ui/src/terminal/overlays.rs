@@ -58,6 +58,18 @@ pub enum Ask {
     PaneInfo,
     /// Which AI agents the server has (`sshee_core::agents::detect`).
     Agents,
+    /// A pasted picture: put on the server (`sshee_core::pictures`).
+    Picture(Picture),
+}
+
+/// A picture from the clipboard, as PNG. Its `Debug` says only how big it is.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Picture(pub Vec<u8>);
+
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Picture({} bytes)", self.0.len())
+    }
 }
 
 /// What is at a path ([`Ask::Look`]).
@@ -84,6 +96,8 @@ pub enum Reply {
     Found(String),
     PaneInfo { idle: bool, cwd: String },
     Agents(Vec<String>),
+    /// Where the picture is on the server, or why it isn't.
+    Picture(Result<String, String>),
 }
 
 /// Where a link puts its answer, from any thread. `None`: it couldn't be had.

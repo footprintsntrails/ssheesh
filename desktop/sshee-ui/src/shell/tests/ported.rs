@@ -33,8 +33,16 @@ impl TermLink for TmuxIn {
     fn reconnect(&self) {}
     fn close(&self) {}
     fn ask(&self, ask: Ask, done: LinkAnswer) -> bool {
+        // Never answered.
+        if matches!(&ask, Ask::Picture(p) if p.0.len() == 500) {
+            self.seen.lock().unwrap().written.extend_from_slice(b"<picture>");
+            return true;
+        }
         done(match ask {
             Ask::Cwd => Some(LinkReply::Cwd(self.cwd.clone())),
+            Ask::Picture(p) if p.0.len() == 900 => Some(LinkReply::Picture(Err("Connection to 203.0.113.17 closed".into()))),
+            Ask::Picture(p) if p.0.len() > 1_000 => Some(LinkReply::Picture(Err("No space left on device".into()))),
+            Ask::Picture(_) => Some(LinkReply::Picture(Ok("/home/deploy/.cache/ssheesh/pictures/pasted-1.png".into()))),
             _ => None,
         });
         true
@@ -223,7 +231,7 @@ fn a_programs_progress_shows_on_its_tab_and_along_the_top_of_its_terminal() {
 }
 
 #[test]
-fn a_sleeping_tab_is_a_quiet_moon_and_a_click_wakes_it() {
+fn a_sleeping_tab_is_a_quiet_moon_and_a_click_wakes_it_unless_settings_ask() {
     let mut w = linux();
     w.click("server-1");
     let web = w.shown_tab().id;
@@ -238,8 +246,86 @@ fn a_sleeping_tab_is_a_quiet_moon_and_a_click_wakes_it() {
     // The moon alone: no words in the row.
     let [_, _, width, _] = w.rect("badge").expect("its mark");
     assert!(width < 16.0, "the mark has words: {width}");
+    // "Ask me", as it comes: going to it, by a click or the keys, waits for its Reconnect.
     w.click(&format!("tab-{}", web.0));
-    assert!(w.written(0).ends_with("<reconnect>"), "{}", w.written(0));
+    w.key(Key::Tab, "c");
+    w.key(Key::Tab, "cs");
+    assert_eq!(w.shown_tab().id, web);
+    assert_eq!(w.written(0), "");
+    w.click("card-reconnect");
+    assert_eq!(w.written(0), "<reconnect>");
+    // "Reconnect": a click wakes it.
+    w.click("server-2");
+    w.rt.update(|s, tx| s.change_settings(tx, |st| st.set(|s| s.reconnect_mode = sshee_app::model::ReconnectMode::Auto)));
+    w.click(&format!("tab-{}", web.0));
+    assert_eq!(w.written(0), "<reconnect><reconnect>");
+}
+
+#[test]
+fn copying_in_a_dropped_terminal_doesnt_reconnect_and_typing_does() {
+    let mut w = linux();
+    w.click("server-1");
+    let sink = w.session(0).lock().unwrap().status.clone().expect("the session opened");
+    sink(LinkStatus::Waiting { note: "disconnected".into() });
+    w.settle();
+    w.key(Key::Command('c'), "cs");
+    assert_eq!(w.written(0), "");
+    w.key(Key::Text("l".into()), "");
+    assert!(w.written(0).starts_with("<reconnect>"), "{}", w.written(0));
+}
+
+#[test]
+fn a_frame_drawn_over_the_list_selects_files_and_del_then_return_deletes_them() {
+    let mut w = linux();
+    w.click("server-1");
+    let mut files = TabId(0);
+    w.rt.update(|s, tx| files = s.open_files_on(WEB, Some("/home/deploy"), tx));
+    w.settle();
+    w.list(files, "/home/deploy", &["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]);
+    let picked = |w: &Window| w.rt.state.screens.files[&files].browser.selected().to_vec();
+    let mid = |w: &Window, i: usize| {
+        let [x, y, rw, h] = w.rect(&format!("row-{i}")).unwrap();
+        (x + 24.0, x + rw - 30.0, y + h / 2.0)
+    };
+    // From the space past a name, down over three rows: the frame shows, then they're selected.
+    let ((_, x, y1), (left, _, y3)) = (mid(&w, 1), mid(&w, 3));
+    w.drag_to((x, y1), (left, y3));
+    let [fx, fy, fw, fh] = w.rect("files-band").expect("the frame");
+    assert!((fx - left).abs() < 2.0 && (fy - y1).abs() < 2.0 && (fw - (x - left)).abs() < 3.0 && (fh - (y3 - y1)).abs() < 3.0, "{:?}", [fx, fy, fw, fh]);
+    w.rt.pointer_up(left, y3);
+    w.settle();
+    assert!(w.rt.find("files-band").is_none());
+    assert_eq!(picked(&w), ["b.txt", "c.txt", "d.txt"]);
+    // From the empty space under the rows, upwards: letting go there clears nothing.
+    let (_, x, y4) = mid(&w, 4);
+    w.drag((x, y4 + 80.0), (x - 60.0, y4));
+    assert_eq!(picked(&w), ["e.txt"]);
+    // Within one row: still a frame, and the click with it changes nothing.
+    let (_, x, y0) = mid(&w, 0);
+    w.drag((x, y0), (x - 40.0, y0));
+    assert_eq!(picked(&w), ["a.txt"]);
+    // A plain click and one on the empty space work as before.
+    w.click("row-2");
+    assert_eq!(picked(&w), ["c.txt"]);
+    // On a name the file itself is dragged: no frame, the selection stays.
+    let ((left, _, y0), (_, _, y4)) = (mid(&w, 0), mid(&w, 4));
+    w.drag_to((left, y0), (left, y4));
+    assert!(w.rt.find("files-band").is_none() && w.rt.find("files-drag-card").is_some());
+    w.rt.pointer_up(left, y4);
+    w.settle();
+    assert_eq!(picked(&w), ["c.txt"]);
+    // Shift+Down, Del, Esc: nothing goes. Del, Return: both do.
+    w.key(Key::Down, "s");
+    assert_eq!(picked(&w), ["c.txt", "d.txt"]);
+    w.wants();
+    w.key(Key::Delete, "");
+    w.key(Key::Escape, "");
+    assert!(w.wants().is_empty());
+    w.key(Key::Delete, "");
+    assert!(w.rt.find("question-yes").is_some());
+    w.key(Key::Enter, "");
+    let wants = w.wants();
+    assert!(matches!(&wants[..], [Want::Delete { names, .. }] if names == &["c.txt", "d.txt"]), "{wants:?}");
 }
 
 #[test]
@@ -414,4 +500,195 @@ fn a_long_line_runs_on_to_the_right_and_scrolls_there() {
     // The whole line is laid out, wider than the pane, so it scrolls sideways instead of
     // being cut at the pane's edge.
     assert!(text[2] > view * 2.0, "the text is {} wide in a pane {view} wide", text[2]);
+}
+
+/// A picture on the clipboard, as PNG of `bytes` in all.
+fn picture(bytes: usize) -> rune::ClipboardContent {
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x02".to_vec();
+    png.resize(bytes.max(24), 0);
+    rune::ClipboardContent::new("").with_image(rune::clipboard::ClipboardImage::from_png(png).expect("a PNG"))
+}
+
+const PASTED: &str = "/home/deploy/.cache/ssheesh/pictures/pasted-1.png ";
+
+#[test]
+fn a_picture_pasted_on_a_server_goes_there_and_its_path_is_pasted() {
+    let mut w = in_tmux();
+    w.click("server-1");
+    w.feed(0, b"\x1b[?2004h");
+    w.rt.update(|s, tx| s.paste(&picture(64), tx));
+    w.settle();
+    // As a paste, with no Return: you say what to do with it.
+    assert_eq!(w.written(0), format!("\x1b[200~{PASTED}\x1b[201~"));
+    // One that can't be sent says why and types nothing.
+    let before = w.written(0);
+    w.rt.update(|s, tx| s.paste(&picture(2_000), tx));
+    w.settle();
+    assert_eq!(w.written(0), before);
+    assert!(w.rt.state.panes.values().any(|p| p.over.links.note.as_ref().is_some_and(|(n, _)| n.contains("No space left on device"))));
+    // Text beside the picture (a spreadsheet's cells) is what's pasted.
+    let cells = rune::ClipboardContent::new("42").with_image(picture(64).image().cloned().unwrap());
+    w.rt.update(|s, tx| s.paste(&cells, tx));
+    w.settle();
+    assert!(w.written(0).ends_with("\x1b[200~42\x1b[201~"));
+}
+
+#[test]
+fn a_picture_isnt_sent_without_a_connection_and_a_copied_file_never_is() {
+    let mut w = in_tmux();
+    w.click("server-1");
+    // A file manager may put a picture (the file's icon) beside the file it copied.
+    let file = picture(64).with_files([PathBuf::from("/home/me/.ssh/id_ed25519")]);
+    w.rt.update(|s, tx| s.paste(&file, tx));
+    w.settle();
+    assert_eq!(w.written(0), "");
+    let sink = w.session(0).lock().unwrap().status.clone().expect("the session opened");
+    sink(LinkStatus::Waiting { note: "disconnected".into() });
+    w.settle();
+    w.rt.update(|s, tx| s.paste(&picture(64), tx));
+    w.settle();
+    assert_eq!(w.written(0), "");
+    // On this computer's terminal nothing is sent anywhere.
+    w.click("server-0");
+    w.rt.update(|s, tx| s.paste(&picture(64), tx));
+    w.settle();
+    assert_eq!(w.written(1), "");
+}
+
+#[test]
+fn a_held_paste_key_sends_one_picture_and_a_failure_names_no_server_while_streaming() {
+    let mut w = in_tmux();
+    w.click("server-1");
+    for _ in 0..4 {
+        w.rt.update(|s, tx| s.paste(&picture(500), tx));
+        w.settle();
+    }
+    assert_eq!(w.written(0), "<picture>");
+    let mut w = in_tmux();
+    w.click("server-1");
+    w.key(Key::Command('h'), "cs");
+    assert!(w.rt.state.streaming());
+    w.rt.update(|s, tx| s.paste(&picture(900), tx));
+    w.settle();
+    let notes: Vec<String> = w.rt.state.panes.values().filter_map(|p| p.over.links.note.as_ref().map(|(n, _)| n.clone())).collect();
+    assert!(notes.iter().any(|n| n.contains("Couldn't send the picture")) && !notes.iter().any(|n| n.contains("203.0.113")), "{notes:?}");
+}
+
+#[test]
+fn pasting_in_a_dropped_terminal_reconnects_as_typing_does() {
+    let mut w = linux();
+    w.click("server-1");
+    let sink = w.session(0).lock().unwrap().status.clone().expect("the session opened");
+    sink(LinkStatus::Waiting { note: "disconnected".into() });
+    w.settle();
+    w.rt.update(|s, tx| s.paste(&rune::ClipboardContent::new("ls"), tx));
+    assert!(w.written(0).starts_with("<reconnect>"), "{}", w.written(0));
+}
+
+#[test]
+fn a_frame_whose_tab_went_away_mid_drag_leaves_nothing_behind() {
+    let mut w = linux();
+    w.click("server-1");
+    let term = w.shown_tab().id;
+    let mut files = TabId(0);
+    w.rt.update(|s, tx| files = s.open_files_on(WEB, Some("/home/deploy"), tx));
+    w.settle();
+    w.list(files, "/home/deploy", &["a.txt", "b.txt", "c.txt", "d.txt"]);
+    let at = |w: &Window, i: usize, from_right: f32| {
+        let [x, y, rw, h] = w.rect(&format!("row-{i}")).unwrap();
+        (x + rw - from_right, y + h / 2.0)
+    };
+    // A frame, then a file dragged by its name: the tab changes under each.
+    for from_right in [30.0, f32::NAN] {
+        let (from, to) = if from_right.is_nan() {
+            let [x, y, _, h] = w.rect("row-1").unwrap();
+            ((x + 24.0, y + h / 2.0), (x + 60.0, y + h * 2.5))
+        } else {
+            (at(&w, 1, from_right), at(&w, 3, 200.0))
+        };
+        w.drag_to(from, to);
+        assert!(w.rt.find("files-band").is_some() || w.rt.find("files-drag-card").is_some());
+        w.rt.update(|s, tx| s.focus_tab(term, tx));
+        w.settle();
+        w.rt.pointer_up(to.0, to.1);
+        w.settle();
+        w.rt.update(|s, tx| s.focus_tab(files, tx));
+        w.settle();
+        assert!(w.rt.find("files-band").is_none() && w.rt.find("files-drag-card").is_none());
+    }
+    w.click("row-0");
+    w.wants();
+    w.key(Key::Delete, "");
+    assert!(w.rt.find("question-yes").is_some(), "the question shows");
+    w.key(Key::Escape, "");
+    assert!(w.wants().is_empty());
+}
+
+#[test]
+fn del_leaves_what_the_filter_hides() {
+    let mut w = linux();
+    w.click("server-1");
+    let mut files = TabId(0);
+    w.rt.update(|s, tx| files = s.open_files_on(WEB, Some("/home/deploy"), tx));
+    w.settle();
+    w.list(files, "/home/deploy", &["a.log", "b.txt", "c.log", "d.txt"]);
+    w.key(Key::Command('a'), "c");
+    w.rt.update(|s, _| s.screens.files.get_mut(&files).unwrap().browser.set_filter("log"));
+    w.settle();
+    w.wants();
+    w.key(Key::Delete, "");
+    w.key(Key::Enter, "");
+    let wants = w.wants();
+    assert!(matches!(&wants[..], [Want::Delete { names, .. }] if names == &["a.log", "c.log"]), "{wants:?}");
+}
+
+/// What opens over Settings gives Settings back when it closes.
+#[test]
+fn closing_what_opened_over_settings_leaves_settings_open() {
+    type Act = fn(&mut Shell, &mut rune::Tx);
+    let popups: [(&str, Act, Act); 12] = [
+        ("what's new", |s, tx| s.open_whats_new(tx), |s, tx| s.close_whats_new(tx)),
+        ("tour", |s, tx| s.open_tour(0, tx), |s, tx| s.close_tour(tx)),
+        ("welcome", |s, tx| s.open_welcome(tx), |s, tx| s.skip_welcome(tx)),
+        ("add a server", |s, tx| s.open_add_server(tx), |s, tx| s.close_add_server(tx)),
+        ("palette", |s, tx| s.open_palette("", tx), |s, tx| s.close_palette(tx)),
+        ("security check", |s, tx| s.open_checkup(WEB, tx), |s, tx| s.close_checkup(tx)),
+        ("disk space", |s, tx| s.open_disk(WEB, tx), |s, tx| s.close_disk(tx)),
+        ("recipes", |s, tx| s.open_recipes(WEB, None, tx), |s, tx| s.close_recipes(tx)),
+        ("tunnels", |s, tx| s.open_tunnels(WEB, tx), |s, tx| s.close_tunnels(tx)),
+        ("server menu", |s, tx| s.open_server_menu(WEB, (40.0, 40.0), tx), |s, tx| s.close_server_menu(tx)),
+        ("tor", |s, tx| s.tor_button(tx), |s, tx| s.close_tor(tx)),
+        ("new tab menu", |s, tx| s.toggle_new_tab_menu(tx), |s, tx| s.close_tab_overlays(tx)),
+    ];
+    let mut w = linux();
+    w.click("server-1");
+    for (what, open, close) in popups {
+        w.rt.update(|s, tx| s.open_settings(tx));
+        w.settle();
+        w.rt.update(open);
+        w.settle();
+        assert!(w.rt.state.screens.settings.open, "opening {what} left Settings");
+        w.rt.update(close);
+        w.settle();
+        assert!(w.rt.state.screens.settings.open, "closing {what} left Settings");
+        assert!(w.rt.find("settings").is_some() || w.tree().contains("Settings"), "{what}");
+    }
+    // Going somewhere still leaves it.
+    w.click("server-2");
+    assert!(!w.rt.state.screens.settings.open);
+}
+
+/// An agent that starts, works and stops changes its tab's mark, not its width.
+#[test]
+fn a_tab_keeps_its_width_while_its_marks_come_and_go() {
+    let mut w = linux();
+    w.click("server-1");
+    w.click("server-2");
+    let id = w.shown_tab().id;
+    let key = format!("tab-{}", id.0);
+    let width = w.rect(&key).expect("the tab")[2];
+    w.rt.update(|s, _| s.bench.set_link(id, Link::Connecting));
+    w.settle();
+    assert!(w.tree().contains("Connecting") || w.rt.find("connecting").is_some(), "no mark");
+    assert_eq!(w.rect(&key).unwrap()[2], width);
 }

@@ -85,7 +85,7 @@ impl Shell {
 
     pub fn close_checkup(&mut self, tx: &mut Tx) {
         self.screens.checkup = State::default();
-        self.settle(tx);
+        self.settle_in_place(tx);
     }
 
     /// "Check again", and the first look.
@@ -246,9 +246,16 @@ const DIALOG_MARGIN: f32 = 24.0;
 /// The scrim and the dialog in the middle of the window, at most 680 points tall and never
 /// taller than the window less a margin (its body scrolls instead). Esc runs `close`.
 pub(crate) fn dialog(t: &Theme, scrim_key: &'static str, key: &'static str, label: &'static str, width: f32, content: El, close: impl Fn(&mut Shell, &mut Tx) + 'static) -> El {
-    let surface = popover(t, width).key(key).label_static(label).max_h(680.0).shrink().min_h(0.0).modal_tx(false, close).child(content);
+    let surface = popover(t, width).key(key).label_static(label).max_h(680.0).modal_tx(false, close).child(content);
+    in_window(t, scrim_key, width, surface)
+}
+
+/// A dialog over a scrim, in the window's middle: never past the window's edges, where its
+/// body scrolls and its words wrap.
+pub(crate) fn in_window(t: &Theme, scrim_key: &'static str, width: f32, surface: El) -> El {
+    let surface = surface.w_full().shrink().min_h(0.0);
     let surface = crate::kit::motion::enters(surface, crate::kit::motion::Entrance::Card);
-    crate::kit::motion::enters(col().key(scrim_key).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).py(DIALOG_MARGIN).fill(t.scrim()).items_center().justify_center().child(surface), crate::kit::motion::Entrance::Scrim)
+    crate::kit::motion::enters(col().key(scrim_key).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).px(8.0).py(DIALOG_MARGIN).fill(t.scrim()).items_center().justify_center().child(col().w_full().max_w(width).shrink().min_h(0.0).child(surface)), crate::kit::motion::Entrance::Scrim)
 }
 
 /// A dialog's body: padded, and scrolling when it's long.

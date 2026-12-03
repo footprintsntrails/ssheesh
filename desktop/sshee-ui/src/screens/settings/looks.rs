@@ -112,6 +112,8 @@ fn theme_card(t: &'static Theme, i: usize, theme: &Resolved, picked: bool, accen
         .child(
             col()
                 .grow(1.0)
+                .min_w(0.0)
+                .clip_rounded(5.0)
                 .h_full()
                 .radius(5.0)
                 .fill(pane)

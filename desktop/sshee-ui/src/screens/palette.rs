@@ -148,7 +148,7 @@ impl Shell {
         state.query = TextEdit::default();
         state.hot = None;
         state.note = None;
-        self.settle(tx);
+        self.settle_in_place(tx);
     }
 
     /// The text changed: the highlight starts again from the first row that runs nothing.
@@ -325,7 +325,7 @@ impl Shell {
 }
 
 /// The palette, when it's open: a last child of the window's root.
-pub fn view(s: &Shell, t: &'static Theme, _cx: &mut Cx<Shell>) -> Option<El> {
+pub fn view(s: &Shell, t: &'static Theme, cx: &mut Cx<Shell>) -> Option<El> {
     let state = &s.screens.palette;
     if !state.open {
         return None;
@@ -418,10 +418,12 @@ pub fn view(s: &Shell, t: &'static Theme, _cx: &mut Cx<Shell>) -> Option<El> {
         _ => popover_foot(t, "srv:  cmd:  file:  set:  in front narrows it down", ""),
     };
 
-    let surface = popover(t, WIDTH)
+    // Never past a small window's edges: the list scrolls.
+    let [w, h] = cx.layout_size("window").unwrap_or([crate::shell::SIZE.0, crate::shell::SIZE.1]);
+    let surface = popover(t, WIDTH.min(w - 16.0))
         .key("palette")
         .label_static("Command bar")
-        .max_h(520.0)
+        .max_h((h - 64.0).clamp(160.0, 520.0))
         .modal_tx(true, |s: &mut Shell, tx| s.close_palette(tx))
         .child(field)
         .child(list.scroll_bars(t))

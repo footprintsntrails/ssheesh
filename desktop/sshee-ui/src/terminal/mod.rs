@@ -13,6 +13,7 @@ pub mod connecting;
 pub mod coverage;
 pub mod echo;
 pub mod find;
+pub mod glide;
 pub mod glyphs;
 pub mod ime;
 pub mod keys;

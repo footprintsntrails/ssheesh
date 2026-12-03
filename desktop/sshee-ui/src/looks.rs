@@ -33,6 +33,31 @@ fn over(top: Color, bottom: Color) -> Color {
     Color { r: top.r * a + bottom.r * (1.0 - a), g: top.g * a + bottom.g * (1.0 - a), b: top.b * a + bottom.b * (1.0 - a), a: 1.0 }
 }
 
+/// `top` over a solid `bottom` as a picture editor blends them (by their sRGB values), which is
+/// how the design's own tints were mixed. In linear light a few percent of white over any
+/// near-black is the same light grey, whatever the theme.
+fn tint(top: Color, bottom: Color) -> Color {
+    let a = top.a;
+    let mix = |t: f32, b: f32| to_linear(to_srgb(t) * a + to_srgb(b) * (1.0 - a));
+    Color { r: mix(top.r, bottom.r), g: mix(top.g, bottom.g), b: mix(top.b, bottom.b), a: 1.0 }
+}
+
+fn to_srgb(v: f32) -> f32 {
+    if v <= 0.003_130_8 {
+        v * 12.92
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn to_linear(v: f32) -> f32 {
+    if v <= 0.040_45 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
 /// The design's appearance with a theme's colours and the accent in it.
 pub fn build(colors: &Colors, dark: bool, accent: Option<u32>) -> Theme {
     let base = Theme::of(dark);
@@ -44,16 +69,16 @@ pub fn build(colors: &Colors, dark: bool, accent: Option<u32>) -> Theme {
         frame: window,
         page: canvas,
         pop: glass,
-        sel: if dark { over(faint(0.09), window) } else { raised },
-        hair: over(faint(if dark { 0.08 } else { 0.11 }), window),
-        edge: if dark { over(Color::BLACK.alpha(0.4), solid_canvas) } else { over(faint(0.11), window) },
-        hair2: over(faint(if dark { 0.05 } else { 0.1 }), solid_canvas),
+        sel: if dark { tint(faint(0.09), window) } else { raised },
+        hair: tint(faint(if dark { 0.08 } else { 0.11 }), window),
+        edge: if dark { tint(Color::BLACK.alpha(0.4), solid_canvas) } else { tint(faint(0.11), window) },
+        hair2: tint(faint(if dark { 0.05 } else { 0.1 }), solid_canvas),
         l1: fg,
         l2: fg2,
         // Words on a control (an unpicked segment, a quiet button) read a step brighter than
         // the page's secondary text, as the design's own do: between it and the main text,
         // never the theme's dimmest hint colour.
-        l2on: over(fg.alpha(if dark { 0.45 } else { 0.25 }), fg2),
+        l2on: tint(fg.alpha(if dark { 0.45 } else { 0.25 }), fg2),
         strong: fg,
         orange: warn,
         orange_dot: warn,
@@ -62,13 +87,13 @@ pub fn build(colors: &Colors, dark: bool, accent: Option<u32>) -> Theme {
         green: ok,
         selrail: faint(if dark { 0.14 } else { 0.12 }),
         rim: faint(if dark { 0.1 } else { 0.14 }),
-        code: if dark { over(faint(0.015), solid_canvas) } else { window },
+        code: if dark { tint(faint(0.015), solid_canvas) } else { window },
         tabhi: faint(if dark { 0.1 } else { 0.0 }),
         hov: faint(if dark { 0.04 } else { 0.05 }),
         hov2: faint(if dark { 0.09 } else { 0.07 }),
         down: faint(if dark { 0.12 } else { 0.1 }),
-        secbg: if dark { over(faint(0.06), solid_canvas) } else { window },
-        group: over(faint(if dark { 0.03 } else { 0.04 }), solid_canvas),
+        secbg: if dark { tint(faint(0.06), solid_canvas) } else { window },
+        group: tint(faint(if dark { 0.035 } else { 0.04 }), solid_canvas),
         control: faint(if dark { 0.1 } else { 0.07 }),
         control_hover: faint(if dark { 0.14 } else { 0.1 }),
         control_down: faint(if dark { 0.19 } else { 0.14 }),
@@ -249,5 +274,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_themes_blocks_and_lines_are_its_own_and_the_designs_come_out_as_drawn() {
+        let hex = |id: &str, f: fn(&Theme) -> Color| f(&build(&sshee_app::settings_store::looks::built_in(id).unwrap(), true, None)).hex();
+        assert_eq!(hex("ssheesh", |t| t.group), Theme::of(true).group.hex());
+        let groups: Vec<String> = ["ssheesh", "midnight", "graphite", "oled"].into_iter().map(|id| hex(id, |t| t.group)).collect();
+        assert_eq!(groups, ["#242426ff", "#131415ff", "#181818ff", "#090909ff"]);
+        // A blue page has blue blocks.
+        let mut colors = sshee_app::settings_store::looks::built_in("midnight").unwrap();
+        colors[1] = 0x081226ff;
+        let g = build(&colors, true, None).group;
+        assert!(g.b > g.r * 2.0, "{}", g.hex());
     }
 }

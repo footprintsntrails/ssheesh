@@ -308,9 +308,10 @@ pub(crate) fn tick(s: &mut Shell, clock: f64, tx: &mut rune::Tx) -> bool {
     }
     // A video in a tab out of sight pauses (another tab on top, the window's other half).
     let on_screen = s.tabs_on_screen();
-    for (id, st) in &s.screens.files {
+    for (id, st) in &mut s.screens.files {
         if !on_screen.contains(id) {
             st.ui.hidden();
+            view::drop_press(&mut st.ui);
         }
     }
     let due: Vec<(TabId, String, String)> = s

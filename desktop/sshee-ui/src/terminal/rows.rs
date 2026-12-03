@@ -34,6 +34,7 @@ use sshee_term::present::{Edges, FindMarks, Look, PresentedRow, Presenter, Role,
 use sshee_term::scroll::ScrollView;
 use sshee_term::select::SelectionSpan;
 
+use super::glide::Glide;
 use super::coverage::Coverage;
 use super::find::FindMark;
 use super::glyphs::{self, Op};
@@ -479,6 +480,8 @@ pub struct PaneView {
     find: Option<FindMark>,
     /// The link under the pointer: its cells by view line, and whether its underline is dotted.
     underline: Option<(LinkCells, bool)>,
+    /// Where scrolling by the wheel is on its way (`glide.rs`).
+    pub(crate) glide: Glide,
 }
 
 fn hash_of(v: &impl Hash) -> u64 {
@@ -513,6 +516,7 @@ impl PaneView {
             scroll: ScrollView::default(),
             find: None,
             underline: None,
+            glide: Glide::default(),
         }
     }
 
@@ -525,6 +529,7 @@ impl PaneView {
 
     pub fn intake(&mut self, frame: Frame) {
         let rows = frame.size.rows as usize;
+        let before = (self.glide.awaits() || self.glide.moving()).then(|| self.hashes.clone());
         if frame.size != self.size || self.mirror.len() != rows {
             self.size = frame.size;
             self.mirror = vec![Row::blank(frame.size.cols); rows];
@@ -534,6 +539,18 @@ impl PaneView {
             if r.line < rows {
                 self.hashes[r.line] = hash_of(&r.row);
                 self.mirror[r.line] = r.row;
+            }
+        }
+        if let Some(before) = before.filter(|before| *before != self.hashes) {
+            match super::glide::shift(&before, &self.hashes) {
+                Some(by) if self.glide.awaits() && self.built.len() == rows => self.glide.moved(by, &self.built),
+                // The same place with a row or two changed glides on; another screen doesn't.
+                _ => {
+                    let same = before.iter().zip(&self.hashes).filter(|(a, b)| a == b).count();
+                    if same * 2 < rows || before.len() != rows {
+                        self.glide.stop();
+                    }
+                }
             }
         }
         self.edges = frame.edges;

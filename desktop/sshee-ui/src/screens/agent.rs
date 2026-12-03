@@ -384,7 +384,7 @@ fn close_card(s: &mut Shell, tx: &mut Tx) {
     // The pointer may still rest on the tab: it has to leave and come back to open it again.
     st.hover = None;
     if had_keyboard {
-        s.settle(tx);
+        s.settle_in_place(tx);
     }
     tx.instant();
 }
@@ -516,7 +516,7 @@ pub(crate) fn toggle_list(s: &mut Shell, tx: &mut Tx) {
 
 fn close_list(s: &mut Shell, tx: &mut Tx) {
     s.screens.agent.list = None;
-    s.settle(tx);
+    s.settle_in_place(tx);
 }
 
 /// Return or a click on a row: a waiting agent's card with the keyboard, else its tab.

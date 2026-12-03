@@ -122,7 +122,7 @@ fn send(s: &mut Shell, tx: &mut Tx) {
 
 fn cancel(s: &mut Shell, tx: &mut Tx) {
     if s.upload.take().is_some() {
-        s.settle(tx);
+        s.settle_in_place(tx);
     }
 }
 

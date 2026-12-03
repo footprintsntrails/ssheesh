@@ -21,6 +21,7 @@ pub mod keys;
 pub mod media;
 pub mod metrics;
 pub mod other_apps;
+pub mod pictures;
 pub mod scrub;
 pub mod secrets;
 pub mod session;

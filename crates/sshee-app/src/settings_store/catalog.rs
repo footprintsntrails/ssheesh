@@ -793,6 +793,23 @@ fn build() -> Vec<Row> {
         .saves(&["terminalPadding"])
         .words("margin space terminal edge"),
         Row::new(
+            "term-scroll-speed",
+            Terminal,
+            "Scroll speed",
+            Slider {
+                min: 0.5,
+                max: 3.0,
+                step: 0.25,
+                get: |st| st.more().scroll_speed,
+                set: |st, v| st.set_more(|m| m.scroll_speed = v),
+                show: |v| format!("{v}×"),
+            },
+        )
+        .group("Text and cursor")
+        .hint("How far one notch of the mouse wheel goes.")
+        .adds(&["scrollSpeed"])
+        .words("wheel mouse trackpad slower faster sensitivity"),
+        Row::new(
             "term-cursor",
             Terminal,
             "Cursor",

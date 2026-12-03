@@ -50,7 +50,7 @@ impl Shell {
 
     pub fn close_tour(&mut self, tx: &mut Tx) {
         self.screens.tour.open = false;
-        self.settle(tx);
+        self.settle_in_place(tx);
     }
 
     fn tour_step(&mut self, by: i32, tx: &mut Tx) {

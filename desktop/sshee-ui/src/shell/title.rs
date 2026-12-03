@@ -80,7 +80,7 @@ impl Shell {
         let open = self.row.title_menu.is_some();
         self.row.close_overlays();
         if open {
-            return self.settle(tx);
+            return self.settle_in_place(tx);
         }
         self.row.title_menu = Some(TitleMenu { server, hot: None });
         tx.focus("title-menu", false);
@@ -129,7 +129,7 @@ impl Shell {
                 if let Some(address) = self.bench.server(&menu.server).map(|sv| sv.address.clone()) {
                     tx.copy(address);
                 }
-                self.settle(tx);
+                self.settle_in_place(tx);
             }
         }
     }

@@ -205,9 +205,7 @@ fn mouse_reports() {
         "\x1b[<1;11;6m",
         "\x1b[<2;11;6M",
         "\x1b[<2;11;6m",
-        // 63 points up is three rows of 21.
-        "\x1b[<64;5;3M",
-        "\x1b[<64;5;3M",
+        // 63 points up is three rows of 21, and one report: tmux scrolls five lines for each.
         "\x1b[<64;5;3M",
     ];
     if !cfg!(windows) {

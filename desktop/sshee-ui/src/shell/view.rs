@@ -274,7 +274,7 @@ impl Shell {
     fn hide_vitals(&mut self, tx: &mut rune::Tx) {
         self.screens.vitals_menu = None;
         self.change_settings(tx, |st| st.set(|s| s.show_vitals = false));
-        self.settle(tx);
+        self.settle_in_place(tx);
     }
 }
 
@@ -292,7 +292,7 @@ fn vitals_menu(s: &Shell, t: &'static Theme, cx: &mut Cx<Shell>) -> Option<El> {
     let at = [at[0], at[1] - height - theme::STATUS_HEIGHT / 2.0 - 2.0];
     Some(context_menu(t, at, within, 180.0, 2.0 * ROW, rows).key("vitals-menu").focusable(true).no_focus_ring().modal_tx(true, |s: &mut Shell, tx| {
         s.screens.vitals_menu = None;
-        s.settle(tx);
+        s.settle_in_place(tx);
     }))
 }
 
