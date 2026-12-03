@@ -469,9 +469,7 @@ fn an_edit_folder_swapped_under_the_bridge_is_left_alone() {
 
 #[test]
 fn a_file_changed_on_the_server_stops_uploads_and_asks() {
-    // A plain write empties the copy first: a busy machine mustn't stretch that past the four
-    // polls after which an empty copy counts as meant.
-    let rig = rig_with("conflict", |c| c.timing.poll = Duration::from_millis(1500));
+    let rig = rig("conflict");
     let server = FakeServer::with(PATH, b"one\ntwo\n");
     let info = rig.open(&server);
     server.put(PATH, b"one\ntwo\nthree (theirs)\n");
@@ -944,4 +942,21 @@ fn the_diff_lists_lines_in_order() {
     let kinds: Vec<(DiffKind, &str)> = lines.iter().map(|l| (l.kind, l.text.as_str())).collect();
     assert_eq!(kinds, vec![(DiffKind::Same, "a"), (DiffKind::Theirs, "b"), (DiffKind::Mine, "B"), (DiffKind::Same, "c"), (DiffKind::Mine, "d")]);
     assert!(compare_bytes(b"\x00\x01", b"text").binary);
+}
+
+/// The look and the read are two steps: a copy an editor empties between them reads blank
+/// though it looked full. A quiet burst never sends that over a full file; only past the
+/// burst's ceiling does an empty copy count as meant.
+#[test]
+fn a_copy_emptied_between_the_look_and_the_read_is_not_sent() {
+    let rig = rig_with("look-then-read", |c| c.timing.debounce = Duration::from_secs(30));
+    let server = FakeServer::with(PATH, b"listen 80;\n");
+    let info = rig.open(&server);
+    let session = rig.bridge.session(&info.id).unwrap();
+    std::fs::write(&info.local, b"").unwrap();
+    assert!(!session.sync_unless_blank(true), "a blank read waits");
+    assert_eq!(server.get(PATH).unwrap(), b"listen 80;\n");
+    assert_eq!(server.saves.load(Ordering::SeqCst), 0);
+    assert!(session.sync_unless_blank(false), "past the ceiling it goes");
+    assert_eq!(server.get(PATH).unwrap(), b"");
 }

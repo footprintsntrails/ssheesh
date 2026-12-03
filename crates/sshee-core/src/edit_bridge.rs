@@ -1225,11 +1225,12 @@ impl Session {
                 let ceiling = now >= first + 4 * t.poll;
                 if now >= last + t.debounce || ceiling {
                     let touched = self.copy_touched();
-                    if !ceiling && (touched || self.looks_half_written()) {
+                    // Empty as read, not only as last looked at: an editor can empty the copy
+                    // between the look and the read.
+                    if !ceiling && (touched || self.looks_half_written()) || !self.sync_unless_blank(!ceiling) {
                         burst = Some((first, now));
                     } else {
                         burst = None;
-                        self.sync(false);
                     }
                 }
             }
@@ -1282,20 +1283,33 @@ impl Session {
     /// permission) is tried again only when `forced` (you asked, or the
     /// session is closing) or once it changes, not at every look.
     fn sync(&self, forced: bool) {
+        self.sync_as(forced, false);
+    }
+
+    /// [`Session::sync`] for a burst that went quiet. With `wait_if_blank`, a copy that reads
+    /// empty where the server's file isn't is left for the next look (false): almost always an
+    /// editor between emptying it and writing it.
+    fn sync_unless_blank(&self, wait_if_blank: bool) -> bool {
+        self.sync_as(false, wait_if_blank)
+    }
+
+    /// The upload itself; false only when it waited for a blank copy to be written.
+    fn sync_as(&self, forced: bool, wait_if_blank: bool) -> bool {
         let _op = lock(&self.op);
         let read = self.dir().and_then(|d| read_copy(&d, &self.name, self.shared.limits.max));
         let mut st = lock(&self.state);
         if st.closed {
-            return;
+            return true;
         }
         let bytes = match read {
+            Ok(Some(bytes)) if wait_if_blank && bytes.is_empty() && st.base.size > 0 => return false,
             Ok(Some(bytes)) => bytes,
             // Cleared away, or the editor removed it: nothing to send.
-            Ok(None) => return,
+            Ok(None) => return true,
             Err(e) => {
                 st.pending = true;
                 self.emit(&mut st, EditEvent::Failed { message: e.message });
-                return;
+                return true;
             }
         };
         let hash = sha256_hex(&bytes);
@@ -1311,11 +1325,11 @@ impl Session {
                 let at = st.uploaded_at.unwrap_or(st.marker.created);
                 self.emit(&mut st, EditEvent::Uploaded { at });
             }
-            return;
+            return true;
         }
         st.pending = true;
         if st.conflict.is_some() || (!forced && st.refused.as_deref() == Some(hash.as_str())) {
-            return;
+            return true;
         }
         let base = st.base.clone();
         self.emit(&mut st, EditEvent::Uploading);
@@ -1343,6 +1357,7 @@ impl Session {
                 self.emit(&mut st, EditEvent::Failed { message: e.message });
             }
         }
+        true
     }
 
     /// The server and the copy agree on `stamp`: remember it, here and in
