@@ -4,6 +4,14 @@
 
 - **"Update now" downloads the new version and restarts into it**, as 0.10's Download did. With Settings → Updates on "Ask me", or after "Check now", the button used to open the release's page instead. Where SSHeesh can't replace itself (a Mac app still in Downloads, a folder you can't write), the line still says why and offers the page.
 
+**On 1.1.1 or older, with "Ask me"? No need to download anything.** Its Download button opens this page; instead:
+
+1. Open Settings (the gear at the bottom of the sidebar) → **Updates**.
+2. Set **Install updates** to **Automatically**.
+3. SSHeesh downloads 1.1.2 by itself in a moment. When the line at the top says **SSHeesh 1.1.2 is ready**, press **Restart to update**. Not there yet? Press **Check now**.
+
+Your servers, tabs and settings stay. Set it back to "Ask me" afterwards if you like: from 1.1.2 on, its "Update now" installs by itself.
+
 ## 1.1.1 — tidier insides
 
 - Nothing you'd notice: small cleanups in SSHeesh's code that its checks asked for, with no change to what it does.
