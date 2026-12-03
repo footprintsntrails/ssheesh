@@ -94,8 +94,8 @@ Download SSHeesh for your computer from the [Releases page](https://github.com/f
 | | Download | Then |
 | --- | --- | --- |
 | **Windows** (x64) | `SSHeesh_<version>_x64-setup.exe` | Run it: it installs SSHeesh for you, with a Start menu entry. Prefer no install? `SSHeesh.exe` runs from any folder. On the blue SmartScreen window choose “More info”, then “Run anyway”. |
-| **macOS** (Apple Silicon) | `ssheesh-<version>-macos-arm64.tar.gz` | Double-click it and drag `SSHeesh.app` to Applications. The first time, right-click the app and choose Open. |
-| **Linux** (x64) | `ssheesh-<version>-linux-x64.tar.gz` | `tar xzf ssheesh-*-linux-x64.tar.gz && ./ssheesh`. It draws with Vulkan, which Mesa's graphics drivers provide. |
+| **macOS** (Apple Silicon) | `SSHeesh-<version>-macos-arm64.dmg` | Open it and drag `SSHeesh.app` to Applications. The first time, right-click the app and choose Open. Prefer no install? `ssheesh-<version>-macos-arm64.tar.gz` holds the same app, to run from any folder. |
+| **Linux** (x64) | `ssheesh-<version>-linux-x64-setup` | Make it runnable and run it (`chmod +x ssheesh-*-setup && ./ssheesh-*-setup`, or the file's Properties): it installs SSHeesh for you, no administrator needed, with an entry in your applications and the `ssheesh` command. Prefer no install? `tar xzf ssheesh-*-linux-x64.tar.gz && ./ssheesh` (`./ssheesh --install` installs that one; `ssheesh --uninstall` takes it away, your settings stay). It draws with Vulkan, which Mesa's graphics drivers provide. |
 
 SSHeesh updates itself from GitHub, the installed and the portable kind alike, or only tells you, as Settings → Updates says; SSHeesh 0.10 offers the update to 1.0 by itself. Builds aren't signed by Apple or Microsoft yet, which is why the first launch needs those extra steps. Try it without any real server: start it with `--demo`.
 

@@ -16,7 +16,7 @@ It downloads the latest SSHeesh from this page, puts it in **Applications** and 
 
 ## Or download it yourself
 
-1. Open the [latest release](https://github.com/footprintsntrails/ssheesh/releases/latest) and download **`SSHeesh_<version>_universal.dmg`**.
+1. Open the [latest release](https://github.com/footprintsntrails/ssheesh/releases/latest) and download **`SSHeesh-<version>-macos-arm64.dmg`** (Apple silicon).
 2. Open the downloaded `.dmg` and drag **SSHeesh** into the **Applications** folder.
 3. Eject the disk image.
 

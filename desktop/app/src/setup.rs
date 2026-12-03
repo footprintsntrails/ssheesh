@@ -14,6 +14,8 @@
 //!   itself to the temporary folder and removes the program from there, the person's settings
 //!   only when asked.
 //!
+//! On Linux the program installs itself for you alone too, in your home folder (`linux.rs`).
+//!
 //! The roles are chosen in `main` right after the ssh helpers', before anything of the app.
 //! Not here yet (plan §6.2): the machine check and trial frame before replacing, the "holding"
 //! launcher, writing "update manually" into 0.10's storage, and handing "Installed apps" to
@@ -23,6 +25,10 @@
 // The steps are Windows', and tested everywhere: elsewhere only the tests use them.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod files;
+// Linux's own installer; its steps are tested on any Unix.
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub mod linux;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod flags;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -57,7 +63,11 @@ pub fn main() -> Option<i32> {
     {
         windows_roles::main(&args)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::main(&args)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         None
     }

@@ -256,7 +256,7 @@ fn main() {
     if let Some(code) = sshee_core::secrets::askpass_main() {
         std::process::exit(code);
     }
-    // Windows: this program is also its installer (0.10's update starts it with NSIS's flags),
+    // Windows and Linux: this program is also its installer (on Windows 0.10's update starts it with NSIS's flags),
     // the RunOnce entry that finishes a replacement, and its uninstaller (`setup.rs`).
     if let Some(code) = setup::main() {
         std::process::exit(code);

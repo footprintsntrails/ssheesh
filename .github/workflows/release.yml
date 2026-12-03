@@ -3,8 +3,12 @@
 # What a release holds (README's Install section):
 #   SSHeesh_<v>_x64-setup.exe        Windows installer, for the person only, where 0.10's NSIS put it
 #   SSHeesh.exe                      Windows, portable: the same program, run from any folder
-#   ssheesh-<v>-macos-arm64.tar.gz   SSHeesh.app, Apple silicon
-#   ssheesh-<v>-linux-x64.tar.gz     the program `ssheesh`, Linux x64
+#   SSHeesh-<v>-macos-arm64.dmg      macOS installer, Apple silicon: SSHeesh.app to drag to Applications
+#   ssheesh-<v>-macos-arm64.tar.gz   SSHeesh.app, Apple silicon, portable (and what updates take)
+#   ssheesh-<v>-linux-x64-setup      Linux installer, for the person only: the program under its
+#                                    installer's name (desktop/app/src/setup/linux.rs)
+#   ssheesh-<v>-linux-x64.tar.gz     the program `ssheesh`, Linux x64, portable (`ssheesh --install`
+#                                    installs it too)
 # and what only updates take: ssheesh-<v>-linux-x64 (the program alone, written over 0.10's
 # AppImage), ssheesh-<v>-windows-x64.zip (ssheesh.exe, for 1.x), the .sig files, latest.json
 # and update-v1.json (+ .minisig). No file is named "preview": the crate's ssheesh-preview
@@ -391,6 +395,13 @@ jobs:
           # One folder at the top, SSHeesh.app, as 0.10's updater unpacks it and as people drag it
           # to Applications.
           COPYFILE_DISABLE=1 tar -C out -czf "up/ssheesh-${VERSION}-macos-arm64.tar.gz" SSHeesh.app
+          # The disk image: the app beside a link to Applications, to drag it onto.
+          mkdir -p dmg
+          ditto out/SSHeesh.app dmg/SSHeesh.app
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname SSHeesh -srcfolder dmg -fs HFS+ -format UDZO -ov "up/SSHeesh-${VERSION}-macos-arm64.dmg"
+          codesign --force --timestamp=none --sign "SSHeesh Code Signing" "up/SSHeesh-${VERSION}-macos-arm64.dmg"
+          hdiutil verify "up/SSHeesh-${VERSION}-macos-arm64.dmg"
           ls -la up
       - uses: actions/upload-artifact@v4
         with:
@@ -437,11 +448,12 @@ jobs:
           mkdir -p up
           chmod +x tool/ssheesh-release dl/linux/ssheesh
           cp dl/linux/ssheesh "up/ssheesh-$VERSION-linux-x64"
+          cp dl/linux/ssheesh "up/ssheesh-$VERSION-linux-x64-setup"
           tar -C dl/linux -czf "up/ssheesh-$VERSION-linux-x64.tar.gz" ssheesh
           cp dl/windows/ssheesh.exe "up/SSHeesh_${VERSION}_x64-setup.exe"
           cp dl/windows/ssheesh.exe up/SSHeesh.exe
           (cd dl/windows && zip -q "../../up/ssheesh-$VERSION-windows-x64.zip" ssheesh.exe)
-          cp dl/macos/ssheesh-*-macos-arm64.tar.gz up/
+          cp dl/macos/ssheesh-*-macos-arm64.tar.gz dl/macos/SSHeesh-*-macos-arm64.dmg up/
           ls -la up
 
       # The update key signs each file with its name and this version in the signature: what
@@ -454,9 +466,9 @@ jobs:
         run: |
           cd up
           ../tool/ssheesh-release sign --version "$VERSION" \
-            "ssheesh-$VERSION-linux-x64" "ssheesh-$VERSION-linux-x64.tar.gz" \
+            "ssheesh-$VERSION-linux-x64" "ssheesh-$VERSION-linux-x64.tar.gz" "ssheesh-$VERSION-linux-x64-setup" \
             "SSHeesh_${VERSION}_x64-setup.exe" SSHeesh.exe "ssheesh-$VERSION-windows-x64.zip" \
-            "ssheesh-$VERSION-macos-arm64.tar.gz"
+            "ssheesh-$VERSION-macos-arm64.tar.gz" "SSHeesh-$VERSION-macos-arm64.dmg"
 
       # update-v1.json keeps the channel's list of withdrawn versions.
       - name: Write latest.json and update-v1.json
@@ -509,8 +521,9 @@ jobs:
         run: |
           set -e
           cd up
-          files=("ssheesh-$VERSION-linux-x64" "ssheesh-$VERSION-linux-x64.tar.gz" "SSHeesh_${VERSION}_x64-setup.exe" SSHeesh.exe
-                 "ssheesh-$VERSION-windows-x64.zip" "ssheesh-$VERSION-macos-arm64.tar.gz"
+          files=("ssheesh-$VERSION-linux-x64" "ssheesh-$VERSION-linux-x64.tar.gz" "ssheesh-$VERSION-linux-x64-setup"
+                 "SSHeesh_${VERSION}_x64-setup.exe" SSHeesh.exe
+                 "ssheesh-$VERSION-windows-x64.zip" "ssheesh-$VERSION-macos-arm64.tar.gz" "SSHeesh-$VERSION-macos-arm64.dmg"
                  update-v1.json update-v1.json.minisig)
           sigs=(); for f in "${files[@]}"; do if [ -f "$f.sig" ]; then sigs+=("$f.sig"); fi; done
           flags=(--title "SSHeesh $VERSION" --notes-file ../notes.md --verify-tag)
