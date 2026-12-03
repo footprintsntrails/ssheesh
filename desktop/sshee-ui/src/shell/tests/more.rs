@@ -269,7 +269,7 @@ impl TermLink for TmuxLink {
         done(match ask {
             Ask::Rows => Some(Reply::Rows(tmux.rows.clone())),
             Ask::History { .. } => tmux.history.clone().map(|text| Reply::History { text, away_ms: Some(41 * 60_000) }),
-            Ask::Scroll { position } => Some(Reply::Scroll(TmuxScroll { in_mode: position.is_some_and(|p| p > 0), position: position.unwrap_or(0), history: 480, height: 33, limit: 2000 })),
+            Ask::Scroll { position } => Some(Reply::Scroll(TmuxScroll { in_mode: position.is_some_and(|p| p > 0), position: position.unwrap_or(0), history: 480, height: 33, limit: 2000, program: false })),
             _ => None,
         });
         true
@@ -1465,12 +1465,14 @@ fn a_files_pane_in_a_split_opens_its_menus_under_the_pointer() {
     }
 }
 
-/// tmux scrolls five lines for each report: a wheel's notch is one, whatever its pixels.
+/// tmux scrolls its history five lines a report: a wheel's notch is one, whatever its pixels.
+/// A program that takes the wheel (tmux says `a1`) gets as many as the wheel moved, as it
+/// always did, and its screen doesn't glide.
 #[test]
-fn a_notch_is_one_report_at_the_usual_scroll_speed() {
+fn a_notch_is_one_report_in_tmuxs_history_and_a_programs_own_count_otherwise() {
     let (mut w, _) = with_tmux();
     w.click("server-1");
-    w.feed(0, b"\x1b[?1002h\x1b[?1006h");
+    w.feed(0, b"\x1b[?1002h\x1b[?1006h\x1b]2;sshee-scroll 0  480 24 2000 a0\x07");
     let (x, y) = w.cell(3, 5);
     let notch = |w: &mut Window| {
         w.rt.wheel_event(rune::WheelEvent::new(0.0, 100.0).precise(true).at(x, y));
@@ -1483,6 +1485,40 @@ fn a_notch_is_one_report_at_the_usual_scroll_speed() {
     assert_eq!(notch(&mut w), 4);
     speed(&mut w, 0.5);
     assert_eq!((notch(&mut w), notch(&mut w)), (4, 5));
+    // Claude Code in the pane: 100 points of 21-point rows is four reports, and nothing glides.
+    speed(&mut w, 1.0);
+    w.feed(0, b"\x1b]2;sshee-scroll 0  480 24 2000 a1\x07");
+    let before = notch(&mut w);
+    w.rt.wheel_event(rune::WheelEvent::new(0.0, 100.0).precise(true).at(x, y));
+    w.rt.frame(1.0 / 60.0);
+    assert!(w.rt.find("gliding").is_none());
+    w.settle();
+    // (What the last notches left over may make it five.)
+    let reports = w.written(0).matches("[<64;").count() - before;
+    assert!((4..=5).contains(&reports), "{reports}");
+}
+
+/// Notches that come quickly one way go further; one on its own, or after a pause, doesn't.
+#[test]
+fn a_quickly_turned_wheel_speeds_up_and_a_slow_one_doesnt() {
+    let run = |quick: bool, accel: bool| {
+        let (mut w, _) = with_tmux();
+        w.click("server-1");
+        w.rt.update(|s, tx| s.change_settings(tx, |st| st.set_more(|m| m.scroll_accel = accel)));
+        w.feed(0, b"\x1b[?1002h\x1b[?1006h\x1b]2;sshee-scroll 0  480 24 2000 a0\x07");
+        let (x, y) = w.cell(3, 5);
+        for _ in 0..6 {
+            // A notched wheel: one line a notch.
+            w.rt.wheel_event(rune::WheelEvent::new(0.0, if cfg!(target_os = "linux") { 120.0 } else { 40.0 }).at(x, y));
+            w.rt.frame(if quick { 0.05 } else { 0.4 });
+        }
+        w.settle();
+        w.written(0).matches("[<64;").count()
+    };
+    assert_eq!(run(false, true), 6, "slow notches: one each");
+    assert_eq!(run(true, false), 6, "quick, with the setting off");
+    let quick = run(true, true);
+    assert!(quick >= 10, "quick notches go further: {quick}");
 }
 
 #[test]

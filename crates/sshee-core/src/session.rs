@@ -739,22 +739,28 @@ pub struct TmuxScroll {
     pub height: u32,
     /// The most history tmux keeps.
     pub limit: u32,
+    /// A program in the pane takes the wheel (`a1` at the end, `ssh::SCROLL_TITLE`).
+    pub program: bool,
 }
 
 /// Reads "sshee-scroll 1 100 480 24 2000". Out of copy mode tmux leaves the
 /// position empty, so there's one number fewer.
 pub fn parse_scroll(text: &str) -> Option<TmuxScroll> {
-    let mut words = text.split_whitespace();
-    if words.next()? != "sshee-scroll" {
+    let mut words: Vec<&str> = text.split_whitespace().collect();
+    if words.first() != Some(&"sshee-scroll") {
         return None;
     }
-    let n: Vec<u32> = words.map(|w| w.parse().ok()).collect::<Option<_>>()?;
+    let program = words.last() == Some(&"a1");
+    if matches!(words.last(), Some(&"a1" | &"a0")) {
+        words.pop();
+    }
+    let n: Vec<u32> = words[1..].iter().map(|w| w.parse().ok()).collect::<Option<_>>()?;
     let (in_mode, position, rest) = match n.as_slice() {
         [mode, pos, rest @ ..] if rest.len() == 3 => (*mode == 1, *pos, rest),
         [mode, rest @ ..] if rest.len() == 3 => (*mode == 1, 0, rest),
         _ => return None,
     };
-    Some(TmuxScroll { in_mode, position, history: rest[0], height: rest[1], limit: rest[2] })
+    Some(TmuxScroll { in_mode, position, history: rest[0], height: rest[1], limit: rest[2], program })
 }
 
 /// Scrolls a pane's tmux session so `position` lines of history sit below
@@ -996,8 +1002,9 @@ mod tests {
 
     #[test]
     fn reads_the_scroll_report() {
-        assert_eq!(parse_scroll("sshee-scroll 1 100 480 24 2000\n"), Some(TmuxScroll { in_mode: true, position: 100, history: 480, height: 24, limit: 2000 }));
-        assert_eq!(parse_scroll("sshee-scroll 0  480 24 2000"), Some(TmuxScroll { in_mode: false, position: 0, history: 480, height: 24, limit: 2000 }));
+        assert_eq!(parse_scroll("sshee-scroll 1 100 480 24 2000\n"), Some(TmuxScroll { in_mode: true, position: 100, history: 480, height: 24, limit: 2000, program: false }));
+        assert_eq!(parse_scroll("sshee-scroll 0  480 24 2000 a1\n"), Some(TmuxScroll { in_mode: false, position: 0, history: 480, height: 24, limit: 2000, program: true }));
+        assert_eq!(parse_scroll("sshee-scroll 0  480 24 2000"), Some(TmuxScroll { in_mode: false, position: 0, history: 480, height: 24, limit: 2000, program: false }));
         assert_eq!(parse_scroll("vim ~/notes"), None);
         assert_eq!(parse_scroll("sshee-scroll 1 x 480 24 2000"), None);
     }

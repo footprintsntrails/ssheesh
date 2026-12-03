@@ -1081,7 +1081,7 @@ impl TermLink for LiveLink {
                 Ask::Rows => session::rows(&target, &env, &key).map_err(ok).ok().map(Reply::Rows),
                 Ask::History { lines } => session::history(&target, &env, &key, lines).map_err(ok).ok().map(|text| Reply::History { text, away_ms: None }),
                 Ask::Scroll { position } => session::tmux_scroll(&target, &env, &key, position).map_err(ok).ok().map(|s| {
-                    Reply::Scroll(sshee_term::scroll::TmuxScroll { in_mode: s.in_mode, position: s.position, history: s.history, height: s.height, limit: s.limit })
+                    Reply::Scroll(sshee_term::scroll::TmuxScroll { in_mode: s.in_mode, position: s.position, history: s.history, height: s.height, limit: s.limit, program: s.program })
                 }),
                 Ask::Cwd => sshee_core::files::session_cwd(&target, &env, &key).map_err(ok).ok().map(Reply::Cwd),
                 Ask::Look { path } => Some(Reply::Looked(look(&target, &env, &path, &failed))),

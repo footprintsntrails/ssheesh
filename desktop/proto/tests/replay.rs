@@ -205,7 +205,10 @@ fn mouse_reports() {
         "\x1b[<1;11;6m",
         "\x1b[<2;11;6M",
         "\x1b[<2;11;6m",
-        // 63 points up is three rows of 21, and one report: tmux scrolls five lines for each.
+        // 63 points up is three rows of 21: a program that takes the wheel gets one report a row
+        // (only tmux's own history, which this isn't, takes one an event).
+        "\x1b[<64;5;3M",
+        "\x1b[<64;5;3M",
         "\x1b[<64;5;3M",
     ];
     if !cfg!(windows) {

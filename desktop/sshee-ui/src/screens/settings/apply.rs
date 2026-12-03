@@ -76,6 +76,7 @@ impl Shell {
         pane.line_height = (s.terminal_line_height as f32).clamp(1.0, 2.0);
         let speed = self.settings.more().scroll_speed;
         pane.scroll_speed = if speed.is_finite() { speed.clamp(0.25, 5.0) } else { 1.0 };
+        pane.scroll_accel = self.settings.more().scroll_accel;
         pane.cursor_shape = match s.cursor_style {
             CursorStyle::Block => CursorShape::Block,
             CursorStyle::Underline => CursorShape::Underline,

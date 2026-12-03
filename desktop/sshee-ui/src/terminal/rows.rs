@@ -543,7 +543,11 @@ impl PaneView {
         }
         if let Some(before) = before.filter(|before| *before != self.hashes) {
             match super::glide::shift(&before, &self.hashes) {
-                Some(by) if self.glide.awaits() && self.built.len() == rows => self.glide.moved(by, &self.built),
+                // Only with the rows as drawn from just those lines: kept rows from an older
+                // frame would slide past showing what isn't there.
+                Some(by) if self.glide.awaits() && self.built.len() == rows && self.inputs.iter().zip(&before).all(|(i, h)| i.as_ref().is_some_and(|i| i.row == *h)) => {
+                    self.glide.moved(by, &self.built)
+                }
                 // The same place with a row or two changed glides on; another screen doesn't.
                 _ => {
                     let same = before.iter().zip(&self.hashes).filter(|(a, b)| a == b).count();

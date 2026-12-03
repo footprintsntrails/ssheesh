@@ -95,6 +95,8 @@ pub struct PaneOptions {
     pub padding: f32,
     /// How far the wheel scrolls (Settings → Terminal → Scroll speed), 1 being as usual.
     pub scroll_speed: f64,
+    /// Notches that come quickly one after another scroll further (Settings → Terminal).
+    pub scroll_accel: bool,
     /// The font, as a family list (Settings → Terminal → Font): the bundled JetBrains Mono
     /// unless another is picked.
     pub family: &'static str,
@@ -129,6 +131,7 @@ impl PaneOptions {
             count_typing: false,
             padding: PADDING,
             scroll_speed: 1.0,
+            scroll_accel: true,
             family: crate::fonts::TERMINAL_FAMILY,
             themes: [crate::theme::Theme::of(false), crate::theme::Theme::of(true)],
         }
@@ -180,6 +183,8 @@ pub struct TermPane {
     wheel_reports: WheelLines,
     /// The part of a wheel report left over at this scroll speed.
     wheel_part: f64,
+    /// The last notch's time and way, and how many came one after another (`wheel_streak`).
+    streak: (f64, i8, u32),
     /// Reduce Motion (the system's or Settings'): nothing glides.
     pub(crate) calm: Cell<bool>,
     /// The session's status, as its link last told it.
@@ -228,6 +233,9 @@ pub struct TermPane {
     pub(crate) echo: Option<super::echo::Counter>,
 }
 
+/// Notches further apart than this (seconds) start the wheel's speed over.
+const STREAK_GAP: f64 = 0.15;
+
 /// How often a pane out of sight takes a frame of its output, in seconds: its tab's working
 /// mark starts at most this long after the output (0.10's xterm saw it at once), still far
 /// from a display's beat.
@@ -271,6 +279,7 @@ impl TermPane {
             wheel: WheelLines::history(),
             wheel_reports: WheelLines::new(),
             wheel_part: 0.0,
+            streak: (f64::NEG_INFINITY, 0, 0),
             calm: Cell::new(false),
             status: LinkStatus::Idle,
             hover_secret: false,
@@ -1113,9 +1122,10 @@ impl TermPane {
         // Rune's dy > 0 moves content down: the view goes up into the history.
         let dy = if w.dy == 0.0 && w.mods.shift { w.dx } else { w.dy };
         let delta = wheel_delta(dy, w.precise, self.platform);
-        let speed = self.options.scroll_speed;
         self.clock = tx.clock();
-        self.view.borrow_mut().glide.wheel(self.clock);
+        // Settings' speed, faster while a notched wheel keeps turning one way (a trackpad's
+        // system speeds up by itself).
+        let speed = self.options.scroll_speed * if self.options.scroll_accel && !w.precise { self.wheel_streak(dy) } else { 1.0 };
         let fast = w.mods.alt || w.mods.ctrl;
         let size = self.size();
         let modes = self.view.borrow().modes;
@@ -1125,9 +1135,19 @@ impl TermPane {
             if lines == 0 {
                 return true;
             }
-            // One report an event, as xterm.js sent: tmux scrolls five lines for each, and a
-            // Windows notch of 100 pixels is four or five lines' worth.
-            let most = if fast { WheelLines::FAST as i32 } else { 1 };
+            // tmux's own history: five lines a report, so one report an event (a Windows
+            // notch of 100 pixels is four or five lines' worth), and the rows glide. A program
+            // that takes the wheel (Claude Code, vim; in tmux or not) steps by its own lines a
+            // report, and gets as many as the wheel moved.
+            let history = self.model.tmux().is_some_and(|t| !t.program);
+            let most = match (history, fast) {
+                (true, false) => 1,
+                (true, true) => WheelLines::FAST as i32,
+                (false, _) => i32::MAX,
+            };
+            if history {
+                self.view.borrow_mut().glide.wheel(self.clock);
+            }
             if (self.wheel_part < 0.0) != (lines < 0) {
                 self.wheel_part = 0.0;
             }
@@ -1150,6 +1170,10 @@ impl TermPane {
         if lines == 0 {
             return true;
         }
+        // This terminal's own history glides; a program's screen (the arrows below) doesn't.
+        if !modes.alt_screen {
+            self.view.borrow_mut().glide.wheel(self.clock);
+        }
         if modes.alt_screen && modes.alternate_scroll {
             let keys = input::alternate_scroll(lines < 0, &modes);
             let bytes: Vec<u8> = keys.iter().copied().cycle().take(keys.len() * lines.unsigned_abs() as usize).collect();
@@ -1159,6 +1183,16 @@ impl TermPane {
             self.pull(tx);
         }
         true
+    }
+
+    /// How much faster the wheel goes now: 1 for a notch on its own, up to 4 while notches
+    /// keep coming one way, each within [`STREAK_GAP`] of the last.
+    fn wheel_streak(&mut self, dy: f32) -> f64 {
+        let way = if dy < 0.0 { -1 } else { 1 };
+        let (last, was, count) = self.streak;
+        let count = if way == was && self.clock - last <= STREAK_GAP { count.saturating_add(1) } else { 0 };
+        self.streak = (self.clock, way, count);
+        1.0 + f64::from(count.min(9)) / 3.0
     }
 
     /// Whether a program in the terminal asked for you (the bell, a notification) since this

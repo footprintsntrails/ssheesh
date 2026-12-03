@@ -287,8 +287,10 @@ pub fn session_name(key: &str) -> String {
 
 /// tmux reports the scroll position through the window title, which the
 /// app reads to draw a scrollbar: in copy mode or not, lines scrolled up,
-/// lines of history, pane height and the history limit.
-pub const SCROLL_TITLE: &str = "sshee-scroll #{pane_in_mode} #{scroll_position} #{history_size} #{pane_height} #{history_limit}";
+/// lines of history, pane height and the history limit, then whether a program in the pane takes
+/// the wheel (`a1`: on the alternate screen, or it asked for the mouse; tmux then hands it the
+/// wheel instead of scrolling its history).
+pub const SCROLL_TITLE: &str = "sshee-scroll #{pane_in_mode} #{scroll_position} #{history_size} #{pane_height} #{history_limit} a#{||:#{alternate_on},#{mouse_any_flag}}";
 
 /// How long tmux waits for the rest of a key sequence, in ms. Short, so Esc
 /// in vim or an agent doesn't lag. On Windows the console between SSHeesh

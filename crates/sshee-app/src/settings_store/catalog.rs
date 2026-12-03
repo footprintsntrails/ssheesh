@@ -810,6 +810,16 @@ fn build() -> Vec<Row> {
         .adds(&["scrollSpeed"])
         .words("wheel mouse trackpad slower faster sensitivity"),
         Row::new(
+            "term-scroll-accel",
+            Terminal,
+            "Scroll faster when you scroll fast",
+            Switch { get: |st| st.more().scroll_accel, set: |st, v| st.set_more(|m| m.scroll_accel = v) },
+        )
+        .group("Text and cursor")
+        .hint("Quick turns of the mouse wheel go further; a single notch moves as far as ever.")
+        .adds(&["scrollAccel"])
+        .words("wheel mouse acceleration adaptive speed up"),
+        Row::new(
             "term-cursor",
             Terminal,
             "Cursor",

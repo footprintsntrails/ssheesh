@@ -632,8 +632,12 @@ fn del_leaves_what_the_filter_hides() {
     w.rt.update(|s, tx| files = s.open_files_on(WEB, Some("/home/deploy"), tx));
     w.settle();
     w.list(files, "/home/deploy", &["a.log", "b.txt", "c.log", "d.txt"]);
-    w.key(Key::Command('a'), "c");
-    w.rt.update(|s, _| s.screens.files.get_mut(&files).unwrap().browser.set_filter("log"));
+    // Everything picked (Ctrl+A or ⌘A, as the system names it), then filtered.
+    w.rt.update(|s, _| {
+        let b = &mut s.screens.files.get_mut(&files).unwrap().browser;
+        b.select_all();
+        b.set_filter("log");
+    });
     w.settle();
     w.wants();
     w.key(Key::Delete, "");

@@ -70,6 +70,8 @@ pub struct Additions {
     pub canary_updates: bool,
     /// How far the wheel scrolls a terminal, 1 being as usual.
     pub scroll_speed: f64,
+    /// Notches that come quickly one after another scroll further.
+    pub scroll_accel: bool,
     /// Fields a newer 1.x wrote, as saved.
     #[serde(flatten)]
     pub extra: JsonMap,
@@ -77,7 +79,7 @@ pub struct Additions {
 
 impl Default for Additions {
     fn default() -> Self {
-        Additions { tabs_name_server: true, program_clipboard: true, external_editor: None, canary_updates: true, scroll_speed: 1.0, extra: JsonMap::new() }
+        Additions { tabs_name_server: true, program_clipboard: true, external_editor: None, canary_updates: true, scroll_speed: 1.0, scroll_accel: true, extra: JsonMap::new() }
     }
 }
 

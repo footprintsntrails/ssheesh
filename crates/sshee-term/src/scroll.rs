@@ -14,6 +14,9 @@ pub struct TmuxScroll {
     pub history: u32,
     pub height: u32,
     pub limit: u32,
+    /// A program in the pane takes the wheel (on the alternate screen, or it asked for the
+    /// mouse): tmux hands it the wheel rather than scrolling its history.
+    pub program: bool,
 }
 
 /// tmux leaves scrolling back on this key (bound in sshee-core's `durable_command`). Typing
@@ -26,14 +29,24 @@ pub const LEAVE_SCROLL: &[u8] = b"\x1b[9006~";
 /// pane at least a row high and no higher than a terminal can be. The sums made from them
 /// never overflow either way.
 pub fn parse_scroll_title(title: &str) -> Option<TmuxScroll> {
-    let mut words = title.split_whitespace();
-    if words.next()? != "sshee-scroll" {
+    let mut words: Vec<&str> = title.split_whitespace().collect();
+    if words.first() != Some(&"sshee-scroll") {
         return None;
     }
-    let n: Vec<u32> = words.map(|w| w.parse::<u32>().ok().filter(|_| w.bytes().all(|b| b.is_ascii_digit()))).collect::<Option<_>>()?;
+    // The program's mark comes last ("a0", "a1"); older sessions' reports have none.
+    let program = match words.last() {
+        Some(&"a1") => Some(true),
+        Some(&"a0") => Some(false),
+        _ => None,
+    };
+    if program.is_some() {
+        words.pop();
+    }
+    let program = program.unwrap_or(false);
+    let n: Vec<u32> = words[1..].iter().map(|w| w.parse::<u32>().ok().filter(|_| w.bytes().all(|b| b.is_ascii_digit()))).collect::<Option<_>>()?;
     let report = match n[..] {
-        [mode, position, history, height, limit] => TmuxScroll { in_mode: mode == 1, position, history, height, limit },
-        [mode, history, height, limit] => TmuxScroll { in_mode: mode == 1, position: 0, history, height, limit },
+        [mode, position, history, height, limit] => TmuxScroll { in_mode: mode == 1, position, history, height, limit, program },
+        [mode, history, height, limit] => TmuxScroll { in_mode: mode == 1, position: 0, history, height, limit, program },
         _ => return None,
     };
     (1..=u16::MAX as u32).contains(&report.height).then_some(report)
@@ -231,7 +244,7 @@ mod tests {
     use super::*;
 
     fn tmux(in_mode: bool, position: u32, history: u32, height: u32, limit: u32) -> TmuxScroll {
-        TmuxScroll { in_mode, position, history, height, limit }
+        TmuxScroll { in_mode, position, history, height, limit, program: false }
     }
 
     #[test]
@@ -243,6 +256,10 @@ mod tests {
         assert_eq!(parse_scroll_title("sshee-scroll 1 -2 3 4"), None);
         assert_eq!(parse_scroll_title("sshee-scroll 1 2.5 3 4"), None);
         assert_eq!(parse_scroll_title("vim README.md"), None);
+        // A program in the pane takes the wheel.
+        assert_eq!(parse_scroll_title("sshee-scroll 0  480 24 2000 a1"), Some(TmuxScroll { program: true, ..tmux(false, 0, 480, 24, 2000) }));
+        assert_eq!(parse_scroll_title("sshee-scroll 1 100 480 24 2000 a0"), Some(tmux(true, 100, 480, 24, 2000)));
+        assert_eq!(parse_scroll_title("sshee-scroll 1 100 480 24 2000 a2"), None);
         assert_eq!(parse_scroll_title(""), None);
         // Not a pane tmux could have: no rows, or more than a terminal can show.
         assert_eq!(parse_scroll_title("sshee-scroll 0 480 0 2000"), None);
