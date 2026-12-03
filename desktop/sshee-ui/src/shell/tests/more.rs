@@ -1508,8 +1508,10 @@ fn a_quickly_turned_wheel_speeds_up_and_a_slow_one_doesnt() {
         w.feed(0, b"\x1b[?1002h\x1b[?1006h\x1b]2;sshee-scroll 0  480 24 2000 a0\x07");
         let (x, y) = w.cell(3, 5);
         for _ in 0..6 {
-            // A notched wheel: one line a notch.
-            w.rt.wheel_event(rune::WheelEvent::new(0.0, if cfg!(target_os = "linux") { 120.0 } else { 40.0 }).at(x, y));
+            // A notched wheel's notch as each system gives it: Windows' in pixels (100), Linux's
+            // 120 points and a Mac's 40 a line.
+            let notch = if cfg!(windows) { 100.0 } else if cfg!(target_os = "linux") { 120.0 } else { 40.0 };
+            w.rt.wheel_event(rune::WheelEvent::new(0.0, notch).at(x, y));
             w.rt.frame(if quick { 0.05 } else { 0.4 });
         }
         w.settle();
