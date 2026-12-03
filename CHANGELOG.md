@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3 — a file you edit is never sent blank
+
+- **Editing a server's file in your own editor never puts an empty file on the server.** An editor that saves by emptying the file and then writing it could be caught in between, and the empty copy went up for a moment before the real one (and stayed there if the connection dropped right then). Now SSHeesh waits for the text.
+
 ## 1.1.2 — Update now installs it
 
 - **"Update now" downloads the new version and restarts into it**, as 0.10's Download did. With Settings → Updates on "Ask me", or after "Check now", the button used to open the release's page instead. Where SSHeesh can't replace itself (a Mac app still in Downloads, a folder you can't write), the line still says why and offers the page.
