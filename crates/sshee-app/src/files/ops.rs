@@ -72,13 +72,14 @@ pub fn busy(verb: &str, names: &[&str]) -> String {
 }
 
 /// Whether `name` can be given to a new folder or a renamed entry in `listing`: not empty, one
-/// name and not a path, and not taken. The error is the note to show.
-pub fn check_name(name: &str, listing: Option<&Listing>) -> Result<(), Notice> {
+/// name and not a path, and not taken. The error is the note to show (boxed: a note is large,
+/// and the usual answer is yes).
+pub fn check_name(name: &str, listing: Option<&Listing>) -> Result<(), Box<Notice>> {
     if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\0') {
-        return Err(Notice::new(Tone::Error, "That can't be a name").body("A name can't be empty, “.” or “..”, or have “/” in it."));
+        return Err(Box::new(Notice::new(Tone::Error, "That can't be a name").body("A name can't be empty, “.” or “..”, or have “/” in it.")));
     }
     if listing.is_some_and(|l| l.entries.iter().any(|e| e.name == name)) {
-        return Err(Notice::new(Tone::Error, format!("“{name}” already exists here")).body("Pick another name."));
+        return Err(Box::new(Notice::new(Tone::Error, format!("“{name}” already exists here")).body("Pick another name.")));
     }
     Ok(())
 }

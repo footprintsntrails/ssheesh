@@ -463,7 +463,7 @@ impl Browser {
             return None;
         }
         self.loading = true;
-        self.waiting = self.tickets.next();
+        self.waiting = self.tickets.issue();
         Some(Load { ticket: self.waiting, path: self.asked.clone() })
     }
 

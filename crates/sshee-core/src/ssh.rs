@@ -878,7 +878,7 @@ mod tests {
             assert!(script.contains(&format!("user-keys[{n}]")) && script.contains(answer), "{answer}");
             assert!(script.contains(&format!("bind-key -n User{n} if-shell -F 0 refresh-client")), "{answer}");
         }
-        assert!(LATE_ANSWER_KEYS > 906);
+        const { assert!(LATE_ANSWER_KEYS > 906) };
     }
 
     #[cfg(unix)]

@@ -184,11 +184,11 @@ impl Editor {
                 None
             }
             Opens::Image => {
-                editor.reading = tickets.next();
+                editor.reading = tickets.issue();
                 Some(Want::ReadImage { ticket: editor.reading, path: editor.path() })
             }
             Opens::Video => {
-                editor.reading = tickets.next();
+                editor.reading = tickets.issue();
                 Some(Want::OpenVideo { ticket: editor.reading, path: editor.path() })
             }
             Opens::Text => Some(editor.read_again(tickets)),
@@ -198,7 +198,7 @@ impl Editor {
 
     fn read_again(&mut self, tickets: &mut Tickets) -> Want {
         self.body = Body::Loading;
-        self.reading = tickets.next();
+        self.reading = tickets.issue();
         Want::Read { ticket: self.reading, path: self.path() }
     }
 
@@ -364,7 +364,7 @@ impl Editor {
     }
 
     fn send(&mut self, draft: &str, expected: Option<Stamp>, copy: Option<(String, u32)>, tickets: &mut Tickets) -> Want {
-        let ticket = tickets.next();
+        let ticket = tickets.issue();
         let path = match &copy {
             Some((name, _)) => paths::join(&self.dir, name),
             None => self.path(),

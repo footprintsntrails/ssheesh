@@ -94,7 +94,7 @@ impl HostStore {
         hosts.retain(|h| !saved.iter().any(|s| s.name == h.name));
         let remembered = self.load_remembered();
         for h in &mut hosts {
-            h.remembered_password = remembered.iter().any(|id| *id == h.id);
+            h.remembered_password = remembered.contains(&h.id);
         }
         hosts.extend(saved);
         self.cache = hosts.clone();

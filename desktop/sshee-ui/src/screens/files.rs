@@ -630,7 +630,7 @@ pub fn new_folder(s: &mut Shell, tab: TabId, name: &str) -> bool {
     let Some(state) = s.screens.files.get(&tab) else { return false };
     let name = name.trim();
     if let Err(notice) = ops::check_name(name, state.browser.listing().map(|l| &**l)) {
-        note(s, notice);
+        note(s, *notice);
         return false;
     }
     let path = state.browser.path_of(name);
@@ -647,7 +647,7 @@ pub fn rename(s: &mut Shell, tab: TabId, from: &str, to: &str) -> bool {
         return true;
     }
     if let Err(notice) = ops::check_name(to, state.browser.listing().map(|l| &**l)) {
-        note(s, notice);
+        note(s, *notice);
         return false;
     }
     let (from, to) = (state.browser.path_of(from), state.browser.path_of(to));
@@ -698,7 +698,7 @@ pub fn new_file(s: &mut Shell, tab: TabId, name: &str) -> bool {
     let Some(state) = s.screens.files.get(&tab) else { return false };
     let name = name.trim();
     if let Err(notice) = ops::check_name(name, state.browser.listing().map(|l| &**l)) {
-        note(s, notice);
+        note(s, *notice);
         return false;
     }
     let path = state.browser.path_of(name);
@@ -711,7 +711,7 @@ pub fn archive(s: &mut Shell, tab: TabId, names: &[String], typed: &str) -> bool
     let Some(state) = s.screens.files.get_mut(&tab) else { return false };
     let archive = ops::archive_file(typed.trim());
     if let Err(notice) = ops::check_name(&archive, state.browser.listing().map(|l| &**l)) {
-        note(s, notice);
+        note(s, *notice);
         return false;
     }
     state.busy = Some(ops::packing(&archive));

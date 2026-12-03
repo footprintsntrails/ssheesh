@@ -205,7 +205,7 @@ pub fn welcome_line(servers: usize, from_old: usize, from_config: usize, from_ap
 /// by their own counts): XPipe, then the other SSH apps, each with how many it has that the
 /// list hasn't. None found, none listed.
 pub fn found_elsewhere(sources: &Sources) -> Vec<(Source, usize)> {
-    let xpipe = (!sources.xpipe.is_empty()).then(|| (Source::Xpipe, sources.xpipe.len()));
+    let xpipe = (!sources.xpipe.is_empty()).then_some((Source::Xpipe, sources.xpipe.len()));
     let apps = sources.apps.iter().filter(|o| !o.servers.is_empty()).map(|o| (Source::App(o.app), o.servers.len()));
     xpipe.into_iter().chain(apps).collect()
 }

@@ -205,7 +205,7 @@ pub struct Tickets(u64);
 
 impl Tickets {
     /// The next number; never 0, so 0 can mean "none".
-    pub fn next(&mut self) -> u64 {
+    pub fn issue(&mut self) -> u64 {
         self.0 += 1;
         self.0
     }
@@ -267,6 +267,6 @@ mod tests {
     #[test]
     fn tickets_count_up_from_one() {
         let mut t = Tickets::default();
-        assert_eq!((t.next(), t.next(), t.next()), (1, 2, 3));
+        assert_eq!((t.issue(), t.issue(), t.issue()), (1, 2, 3));
     }
 }

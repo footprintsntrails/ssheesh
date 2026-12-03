@@ -98,13 +98,16 @@ impl std::fmt::Debug for Text {
     }
 }
 
+/// A field's check: whether its text is usable, and what to say when it isn't.
+pub type Check = (fn(&str) -> bool, &'static str);
+
 /// What a field takes.
 #[derive(Debug, Clone)]
 pub enum FieldKind {
     Text {
         placeholder: &'static str,
         /// Whether the text is usable, and what to say when it isn't.
-        valid: Option<(fn(&str) -> bool, &'static str)>,
+        valid: Option<Check>,
     },
     /// One of a few (value, label).
     Choice(&'static [(&'static str, &'static str)]),
@@ -339,9 +342,9 @@ pub fn ssh_command(host: Option<&SshHost>, o: &SshOptions, windows: bool, tor: O
     }
     // While Tor is on, this check goes through it too, as SSHeesh's own ssh does.
     if let Some(tor) = tor {
-        for pair in tor.chunks_exact(2) {
-            if let Some(quoted) = typed_quote(&pair[1], windows) {
-                args.push(format!("{} {quoted}", pair[0]));
+        for [flag, value] in tor.as_chunks::<2>().0 {
+            if let Some(quoted) = typed_quote(value, windows) {
+                args.push(format!("{flag} {quoted}"));
             }
         }
     }
