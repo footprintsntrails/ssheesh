@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2 — Update now installs it
+
+- **"Update now" downloads the new version and restarts into it**, as 0.10's Download did. With Settings → Updates on "Ask me", or after "Check now", the button used to open the release's page instead. Where SSHeesh can't replace itself (a Mac app still in Downloads, a folder you can't write), the line still says why and offers the page.
+
 ## 1.1.1 — tidier insides
 
 - Nothing you'd notice: small cleanups in SSHeesh's code that its checks asked for, with no change to what it does.
