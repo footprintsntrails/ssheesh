@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1 — tidier insides
+
+- Nothing you'd notice: small cleanups in SSHeesh's code that its checks asked for, with no change to what it does.
+
 ## 1.1.0 — paste a picture, smooth scrolling, and Files like on Windows
 
 - **Paste a picture into a server's terminal.** Copy a picture or take a screenshot and paste it: Ctrl+V on Windows, ⌘V on a Mac, Ctrl+Shift+V on Linux. SSHeesh puts it in a private folder on the server (`~/.cache/ssheesh/pictures`) and pastes its path, which Claude Code and other agents open as a picture. What the picture says about where it came from isn't sent, and pasted pictures older than a week are removed with the next one. A file copied in a file manager still has to be dragged in.
