@@ -198,6 +198,8 @@ pub enum Button {
     Restart,
     /// Opens the version's page ([`Notice::page`]).
     Download,
+    /// Downloads it, checks it and restarts into it, as 0.10's "Download" did.
+    Update,
     /// Hides the line until a newer build.
     Later,
     /// Hides the line.
@@ -209,6 +211,7 @@ impl Button {
         match self {
             Button::Restart => "Restart to update",
             Button::Download => "Download",
+            Button::Update => "Update now",
             Button::Later => "Later",
             Button::Ok => "OK",
         }
@@ -219,6 +222,7 @@ impl Button {
         match self {
             Button::Restart => "canary-restart",
             Button::Download => "canary-download",
+            Button::Update => "canary-update",
             Button::Later => "canary-later",
             Button::Ok => "canary-ok",
         }
@@ -267,7 +271,8 @@ impl Notice {
     pub fn buttons(&self) -> &'static [Button] {
         match self {
             Notice::Ready { .. } | Notice::Replaces { .. } => &[Button::Restart, Button::Later],
-            Notice::Out { .. } | Notice::ByHand { .. } => &[Button::Download, Button::Later],
+            Notice::Out { .. } => &[Button::Update, Button::Later],
+            Notice::ByHand { .. } => &[Button::Download, Button::Later],
             Notice::RolledBack { .. } => &[Button::Ok],
         }
     }
@@ -344,7 +349,7 @@ mod tests {
         assert!(!ready.is_test());
         let out = Notice::Out { version: "1.0.1".into() };
         assert_eq!(out.text(), "SSHeesh 1.0.1 is out.");
-        assert_eq!(out.buttons(), [Button::Download, Button::Later]);
+        assert_eq!(out.buttons(), [Button::Update, Button::Later]);
         assert_eq!(out.page(), "https://github.com/footprintsntrails/ssheesh/releases/tag/v1.0.1");
         let replaces = Notice::Replaces { version: "1.0.0".into() };
         assert!(replaces.text().contains("withdrawn") && replaces.buttons()[0] == Button::Restart);

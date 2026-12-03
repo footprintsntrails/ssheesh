@@ -448,6 +448,10 @@ pub trait Backend {
     /// itself never asks.
     fn check_for_updates(&mut self) {}
 
+    /// "Update now" on a newer version (`screens::canary`): the program downloads and checks
+    /// it at once, whatever Settings → Updates says, and answers as "Check now" does.
+    fn install_update(&mut self) {}
+
     /// "Restart to update" on a newer test build (`screens::canary`): puts it in place and
     /// has it started once the window has closed. `Ok` closes the window; an error is said on
     /// the line instead and nothing has changed.
@@ -1325,6 +1329,8 @@ impl Shell {
         let tor = crate::screens::tor::tick(self, clock, tx);
         // Toasts whose time is up (`notes.rs`), and the tray's list of who needs you.
         let notes = super::notes::tick(self, clock, tx);
+        // "Update now" found it ready: restart into it.
+        let notes = crate::screens::canary::tick(self, tx) | notes;
         self.sync_waiting();
         crate::screens::tor::sync(self);
         changed || ticked || agents || winked || notes || tor || pictured

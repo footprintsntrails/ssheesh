@@ -29,6 +29,9 @@ struct Told {
     tor: Vec<TorCommand>,
     /// "Check now" presses that reached the program.
     checks: usize,
+    /// "Update now" presses, and restarts into a new version.
+    installs: usize,
+    restarts: usize,
 }
 
 struct Link(Arc<Mutex<Told>>, usize);
@@ -73,6 +76,13 @@ impl Backend for Fake {
     }
     fn check_for_updates(&mut self) {
         self.told.lock().unwrap().checks += 1;
+    }
+    fn install_update(&mut self) {
+        self.told.lock().unwrap().installs += 1;
+    }
+    fn restart_to_update(&mut self) -> Result<(), String> {
+        self.told.lock().unwrap().restarts += 1;
+        Ok(())
     }
     fn replays(&self) -> bool {
         true
@@ -984,4 +994,35 @@ fn a_question_mark_after_a_rows_name_explains_it_and_esc_closes_it_before_settin
     w.rt.pointer_move(x + 300.0, y + 200.0);
     w.settle();
     assert!(w.rt.state.screens.tip.is_none() && !w.has("help-card"));
+}
+
+/// "Update now" on a version that's only been said: it's downloaded, and the app restarts into
+/// it once it's ready, as 0.10's "Download" did. A download that fails says why.
+#[test]
+fn update_now_downloads_and_restarts_into_it() {
+    use crate::screens::canary::{checked, show};
+    use sshee_app::canary::{Build, Notice};
+    let release = Build { version: "1.1.0".into(), sha: "3d1b9a7".into(), run: None, release: true };
+    // "Install updates": "Ask me", which only says a version is out.
+    let asking = Settings { update_mode: sshee_app::model::UpdateMode::Notify, ..quiet() };
+    let mut w = Window::open_as(SettingsStore::in_memory(asking), true, false, release);
+    w.rt.update(|s, _| show(s, Notice::Out { version: "1.1.1".into() }));
+    w.settle();
+    assert!(w.says("SSHeesh 1.1.1 is out."), "{}", w.tree());
+    w.click("canary-update");
+    assert_eq!(w.told.lock().unwrap().installs, 1);
+    assert!(w.says("Downloading SSHeesh 1.1.1"), "{}", w.tree());
+    assert!(w.rt.find("canary-update").is_none(), "no second press while it downloads");
+    // It failed: why, and the page to get it by hand.
+    w.rt.update(|s, _| checked(s, Err("no connection".into())));
+    w.settle();
+    assert!(w.says("SSHeesh 1.1.1 is out. It didn't install: the download didn't work (no connection)") && w.rt.find("canary-download").is_some(), "{}", w.tree());
+    assert_eq!(w.told.lock().unwrap().restarts, 0);
+    // Again, and it's ready: the app restarts into it.
+    w.rt.update(|s, _| show(s, Notice::Out { version: "1.1.1".into() }));
+    w.settle();
+    w.click("canary-update");
+    w.rt.update(|s, _| checked(s, Ok(Some(Notice::Ready { version: "1.1.1".into() }))));
+    w.settle();
+    assert_eq!(w.told.lock().unwrap().restarts, 1);
 }

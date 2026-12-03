@@ -502,6 +502,10 @@ impl Backend for Shared {
         self.backend().check_for_updates();
     }
 
+    fn install_update(&mut self) {
+        self.backend().install_update();
+    }
+
     fn recipes(&mut self, ask: sshee_app::recipes::Ask) {
         self.backend().recipes(ask);
     }

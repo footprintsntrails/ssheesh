@@ -20,6 +20,11 @@ pub struct State {
     later: Option<String>,
     /// Settings → Updates → "Check now", and what it found.
     pub check: Check,
+    /// "Update now" was pressed for this version: it's being downloaded, and the app
+    /// restarts into it once it's ready.
+    installing: Option<String>,
+    /// It's ready: the next frame restarts into it (the window closes from there).
+    restart_due: bool,
 }
 
 /// "Check now" in Settings → Updates.
@@ -40,6 +45,18 @@ pub enum Check {
 /// What a look asked for from Settings found (the program's answer): a newer version's own
 /// notice comes as [`show`] does, at the top of the page.
 pub fn checked(s: &mut Shell, found: Result<Option<Notice>, String>) {
+    // "Update now": ready means restart; anything else is said on the line as usual.
+    if s.screens.canary.installing.take().is_some() {
+        match &found {
+            Ok(Some(Notice::Ready { .. } | Notice::Replaces { .. })) => s.screens.canary.restart_due = true,
+            Err(why) => {
+                let version = s.screens.canary.notice.as_ref().map(|n| n.version().to_owned()).unwrap_or_default();
+                s.screens.canary.notice = Some(Notice::ByHand { version, why: ByHand::Failed(format!("the download didn't work ({why})")) });
+                return;
+            }
+            _ => {}
+        }
+    }
     s.screens.canary.check = match found {
         Ok(Some(notice)) => {
             // Asked for: shown even after "Later".
@@ -76,6 +93,10 @@ fn press(s: &mut Shell, button: Button, tx: &mut rune::Tx) {
             Ok(()) => tx.close_window(),
             Err(why) => s.screens.canary.notice = Some(Notice::ByHand { version: notice.version().to_owned(), why: ByHand::Failed(why) }),
         },
+        Button::Update => {
+            s.screens.canary.installing = Some(notice.version().to_owned());
+            s.backend_mut().install_update();
+        }
         Button::Download => {
             let _ = tx.open_url(&notice.page());
             s.screens.canary.later = Some(notice.version().to_owned());
@@ -106,12 +127,25 @@ pub fn bar(s: &Shell, t: &'static Theme) -> Option<El> {
         .border_sides([0.0, 0.0, 1.0, 0.0], t.hair2)
         .role("status")
         .child(icon(Icon::Info, 12.0, t.l2on))
-        .child(text(notice.text()).key("canary-notice-text").font(theme::NOTE).color(t.l1).wrap().grow(1.0).shrink());
-    for (i, &button) in notice.buttons().iter().enumerate() {
-        let kind = if i == 0 && button == Button::Restart { Push::Primary } else { Push::Quiet };
+        .child(text(match &s.screens.canary.installing {
+            Some(version) => format!("Downloading SSHeesh {version}… It restarts when it's ready."),
+            None => notice.text(),
+        }).key("canary-notice-text").font(theme::NOTE).color(t.l1).wrap().grow(1.0).shrink());
+    let buttons: &[Button] = if s.screens.canary.installing.is_some() { &[] } else { notice.buttons() };
+    for (i, &button) in buttons.iter().enumerate() {
+        let kind = if i == 0 && matches!(button, Button::Restart | Button::Update) { Push::Primary } else { Push::Quiet };
         line = line.child(push_button(t, button.label(), kind, true).key(button.key()).on_press_tx(move |s: &mut Shell, tx| press(s, button, tx)));
     }
     Some(line)
+}
+
+/// Each frame: an update that "Update now" asked for is ready, so the app restarts into it.
+pub fn tick(s: &mut Shell, tx: &mut rune::Tx) -> bool {
+    if !std::mem::take(&mut s.screens.canary.restart_due) {
+        return false;
+    }
+    press(s, Button::Restart, tx);
+    true
 }
 
 /// `content` under the line, when there is one.

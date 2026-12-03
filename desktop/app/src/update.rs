@@ -224,6 +224,8 @@ pub struct Updater {
 #[derive(Default)]
 struct Poke {
     asked: Mutex<bool>,
+    /// "Update now": the look that's asked for downloads, whatever Settings says.
+    install: std::sync::atomic::AtomicBool,
     woken: std::sync::Condvar,
 }
 
@@ -254,6 +256,13 @@ impl Updater {
     /// Before the first look has started (a few seconds after the window opens), the first
     /// look is it.
     pub fn check_now(&self) {
+        self.poke.ask();
+    }
+
+    /// "Update now": a look at once that downloads and checks the newer version (as "Install
+    /// updates" on "Automatically" does), whose answer the window is told.
+    pub fn install_now(&self) {
+        self.poke.install.store(true, std::sync::atomic::Ordering::SeqCst);
         self.poke.ask();
     }
 
@@ -402,8 +411,16 @@ fn looks(folder: &Path, places: &Places, build: &Build, platform: Platform, wish
     loop {
         let asked = poke.wait(wait);
         let now = wish.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        // "Never check" still looks when asked to, and then only says what it found.
-        let mode = if asked && now.mode == UpdateMode::Manual { UpdateMode::Notify } else { now.mode.clone() };
+        // "Update now" gets it, whatever Settings says; "Never check" still looks when asked
+        // to, and then only says what it found.
+        let install = asked && poke.install.swap(false, std::sync::atomic::Ordering::SeqCst);
+        let mode = if install {
+            UpdateMode::Auto
+        } else if asked && now.mode == UpdateMode::Manual {
+            UpdateMode::Notify
+        } else {
+            now.mode.clone()
+        };
         let Some((channel, act)) = Channel::choose(build, &mode, now.test_builds) else {
             wait = OFF;
             continue;

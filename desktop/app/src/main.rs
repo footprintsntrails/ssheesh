@@ -100,6 +100,10 @@ impl Backend for Live {
         self.update.check_now();
     }
 
+    fn install_update(&mut self) {
+        self.update.install_now();
+    }
+
     fn servers(&mut self, ask: sshee_app::servers::Ask) {
         self.inner.servers(ask);
     }
