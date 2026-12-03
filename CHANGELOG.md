@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.4 — scrolling in Claude Code, and faster when you scroll fast
+
+- **Scrolling inside Claude Code, vim and other programs is as quick as before 1.1.0, and smooth.** 1.1.0 sent such programs one step per notch of the wheel and slid their whole screen, header and input box too; now they get every step, and draw it themselves. The terminal's own history still glides.
+- **Scroll faster when you scroll fast.** Quick turns of the mouse wheel go further, up to four times; a single notch moves as far as ever. Settings → Terminal, on by default.
+- A scroll that glides never shows rows from an older frame.
+
 ## 1.1.3 — a file you edit is never sent blank
 
 - **Editing a server's file in your own editor never puts an empty file on the server.** An editor that saves by emptying the file and then writing it could be caught in between, and the empty copy went up for a moment before the real one (and stayed there if the connection dropped right then). Now SSHeesh waits for the text.
