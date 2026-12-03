@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.0 — paste a picture, smooth scrolling, and Files like on Windows
+
+- **Paste a picture into a server's terminal.** Copy a picture or take a screenshot and paste it: Ctrl+V on Windows, ⌘V on a Mac, Ctrl+Shift+V on Linux. SSHeesh puts it in a private folder on the server (`~/.cache/ssheesh/pictures`) and pastes its path, which Claude Code and other agents open as a picture. What the picture says about where it came from isn't sent, and pasted pictures older than a week are removed with the next one. A file copied in a file manager still has to be dragged in.
+- **Scrolling a terminal is smooth, and as fast as you like.** The lines glide to their place instead of jumping, and on Windows a notch of the wheel no longer throws a server's history some 25 lines at once. Settings → Terminal → Scroll speed sets how far it goes. With animations off, or your system's Reduce Motion on, nothing glides.
+- **Buttons in OpenCode and programs like it take every click.** A hand that trembled during a click made it a drag, and the program took it for selecting text. The pointer is an arrow over such programs now.
+- **A sleeping tab asks too.** With Settings → Reconnect on "Ask me", going to a tab that let go of its unused connection waits for Reconnect or a key, as a dropped one does. Copying in a dropped terminal no longer reconnects it.
+- **Draw a frame to select files.** In Files, drag from the empty space or past a name; Ctrl and Shift keep what was selected. Dragging a name, or selected rows, still drags the files.
+- **More keys in Files.** Shift with the arrows, Home and End (with Shift too), F5, and Alt+Up for the folder above. After Del, Return now deletes and Esc cancels, as on Windows.
+- **Tabs keep their width.** An agent that starts or stops, or a tab that's connecting, shows its sign in place of the tab's icon, so the tabs beside it no longer shift.
+- **Themes color everything.** The blocks in Settings, the lines and the tab you're on take your theme's own color. They were nearly the same grey in every dark theme.
+- **Settings stays open.** Closing a window opened over it (What's new, the tour, Add a server, the command bar…) no longer takes you to the main menu.
+- **The sidebar scrolls** when your servers don't fit, and dialogs and menus stay inside a small window. Containers' names can be read in a narrow pane.
+- **Safer by accident, too.** Del and the menus in Files leave what the filter hides. A click can't move a file after a drag that was cut short. Clicking a file beside a terminal makes Files the pane your keys go to. Pasting into a dropped terminal connects it again.
+- **Installers for Mac and Linux, beside the portable copies.** On a Mac, `SSHeesh-<version>-macos-arm64.dmg`: open it and drag SSHeesh to Applications. On Linux, `ssheesh-<version>-linux-x64-setup` installs SSHeesh for you alone, with no administrator, into your applications menu and as the `ssheesh` command; `ssheesh --install` does the same for the portable copy, and `ssheesh --uninstall` takes it away while your settings stay.
+- **Newer Tor, SQLite and signing libraries**, with fixes for known weaknesses in the ones before.
+- **The loading sign is the logo, waiting: `~_~`.** The green cursor blinks and the three dots light in turn.
+
 ## 1.0.2 — Check now checks
 
 - **Check now in Settings → Updates works.** It looks for a newer version at once and says what it found: you have the newest, a new one is ready at the top of the window, or why it couldn't look.
