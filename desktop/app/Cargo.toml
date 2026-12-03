@@ -65,7 +65,7 @@ embed-resource = "3"
 [dev-dependencies]
 # Signing made-up archives as minisign does, with keys made in the tests (`update::verify`);
 # folders of made-up programs (`update::swap`).
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 blake2 = "0.10"
 tempfile = "3"
 # The headless snapshots, decoded to compare colours; the scripts and trees are JSON.

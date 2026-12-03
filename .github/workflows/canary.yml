@@ -80,7 +80,7 @@ jobs:
 
       - name: Test the terminal, the app state and the core
         if: runner.os == 'Linux'
-        run: cargo test -p sshee-core -p sshee-term -p sshee-app -p saturating-time
+        run: cargo test -p sshee-core -p sshee-term -p sshee-app
 
       # Notifications and the tray, on each system's own API (D-Bus, WinRT, AppKit): no Rune,
       # so it builds in the root workspace, and on every system.

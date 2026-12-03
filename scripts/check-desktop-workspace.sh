@@ -5,9 +5,9 @@
 #   scripts/check-desktop-workspace.sh
 #
 # 1. desktop/Cargo.toml patches exactly what Rune's root Cargo.toml patches at the pinned rev,
-#    each from that same rev, plus our saturating-time. A dependency's [patch] doesn't reach the
+#    each from that same rev. A dependency's [patch] doesn't reach the
 #    app that builds it, so a patch Rune adds and we miss builds the stock crate without a word.
-# 2. saturating-time is patched in both workspaces (Arti's copy hangs Tor on Windows).
+# 2. saturating-time is 0.6.0 or later in both lock files (before it, Tor hung at 15% on Windows).
 # 3. Crates both lock files have resolve to the same version, so sshee-core runs on the same
 #    crates under 1.0 as in the app 0.10 ships.
 # 4. The bundled fonts are the files desktop/sshee-ui/fonts/SOURCES.md lists.
@@ -52,19 +52,19 @@ fi
 
 # 1. The same patch list as Rune's, from the same rev.
 theirs=$(patches "$checkout/Cargo.toml" | cut -f1 | sort)
-ours=$(patches "$desk/Cargo.toml" | cut -f1 | grep -vx 'saturating-time' | sort)
+ours=$(patches "$desk/Cargo.toml" | cut -f1 | sort)
 if [ "$theirs" != "$ours" ]; then
   fail "desktop/Cargo.toml patches [$(echo $ours)], Rune $short patches [$(echo $theirs)]"
 fi
 stray=$(patches "$desk/Cargo.toml" | awk -F '\t' -v want="{ git = \"https://github.com/anomalyco/rune\", rev = \"$rev\" }" \
-  '$1 != "saturating-time" && $2 != want { print $1 }')
+  '$2 != want { print $1 }')
 [ -z "$stray" ] || fail "desktop/Cargo.toml: not from Rune's git at $rev: $(echo $stray)"
 
-# 2. saturating-time in both workspaces, from our copy.
-patches "$root/Cargo.toml" | grep -q '^saturating-time	{ path = "crates/saturating-time" }$' ||
-  fail "Cargo.toml doesn't patch saturating-time with crates/saturating-time"
-patches "$desk/Cargo.toml" | grep -q '^saturating-time	{ path = "../crates/saturating-time" }$' ||
-  fail "desktop/Cargo.toml doesn't patch saturating-time with ../crates/saturating-time"
+# 2. saturating-time with the fix for Windows.
+for lock in "$root/Cargo.lock" "$desk/Cargo.lock"; do
+  grep -A1 '^name = "saturating-time"$' "$lock" | grep -qE '^version = "(0\.([6-9]|[1-9][0-9]+)|[1-9][0-9]*)\.' ||
+    fail "$lock: saturating-time is older than 0.6.0, which hangs Tor on Windows"
+done
 
 # 3. Lock files: "name compat version" for every crates.io package. Versions Cargo would unify
 #    (the same major, or the same 0.minor) must be equal; 0.8 beside 0.9 are different crates.

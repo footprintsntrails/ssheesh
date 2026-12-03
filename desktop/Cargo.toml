@@ -35,10 +35,6 @@ sshee-media = { path = "media" }
 swash = "0.2.10"
 
 [patch.crates-io]
-# Ours, as in ../Cargo.toml: Arti's copy never finishes on Windows, which hung Tor at 15%
-# (crates/saturating-time/PATCHED.md). Patches work only from a workspace root, so every
-# workspace that builds sshee-core repeats it.
-saturating-time = { path = "../crates/saturating-time" }
 # Rune's, from the same rev as `rune` above: the [patch.crates-io] table of Rune's root
 # Cargo.toml at that rev. A dependency's [patch] doesn't reach us; without these we'd build
 # against stock crates (winit without its macOS input-method and Windows window fixes,

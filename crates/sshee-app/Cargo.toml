@@ -18,7 +18,7 @@ indexmap = { version = "2", features = ["serde"] }
 rusty-leveldb = "4"
 # WebKit (macOS, Linux) and newer WebView2 keep it in SQLite. The same 0.40 Arti
 # resolves: one program can link only one libsqlite3-sys.
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.42", features = ["bundled"] }
 # Newer WebView2 compresses big values with zstd (already here for Tor) or Snappy
 # (already here for LevelDB).
 zstd = { version = "0.14", default-features = false }
