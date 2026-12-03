@@ -44,7 +44,8 @@ pub enum Step {
     /// The agents the server has.
     Agents(Option<Vec<String>>),
     /// Where a pasted picture is on the server, or why it isn't.
-    Picture(Result<String, String>),
+    /// The picture sent as `ticket`: where it is on the server, or why it isn't.
+    Picture { ticket: u64, sent: Result<String, String> },
     /// The shell's folder, as tmux knows it, for what starts here (`Launch`).
     Folder { ticket: u64, cwd: Option<String> },
 }
@@ -86,7 +87,8 @@ const PICTURE_WAIT: f64 = 600.0;
 #[derive(Default)]
 pub struct Session {
     /// A pasted picture is on its way; given up on then (pane clock).
-    picture_out: Option<f64>,
+    /// A pasted picture is on its way: its ticket, and when it's given up on (pane clock).
+    picture_out: Option<(u64, f64)>,
     /// When the status last changed (pane clock).
     since: f64,
     /// "Back online" shows until then; `true`: the shell in tmux is where it was.
@@ -117,6 +119,14 @@ pub struct Session {
     /// Text was on screen when connecting began: connecting again ("Try again"), not a first
     /// connect, whose password prompt is output too.
     over_text: bool,
+}
+
+impl Session {
+    /// For tests: the last ticket handed out.
+    #[cfg(test)]
+    pub(crate) fn ticket(&self) -> u64 {
+        self.ticket
+    }
 }
 
 /// What the pane shows over its text about its session, if anything.
@@ -222,6 +232,16 @@ impl TermPane {
     /// unused connection. True when what is drawn changed.
     pub(crate) fn poll_session(&mut self, clock: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
+        // A pasted picture that took too long: given up on, and said so.
+        if let Some((_, until)) = self.over.session.picture_out {
+            if clock >= until {
+                self.over.session.picture_out = None;
+                self.say_for(&prompts::picture_failed("the server didn't answer in time."), 6.0, tx);
+                changed = true;
+            } else {
+                tx.wake_after(Duration::from_secs_f64(until - clock));
+            }
+        }
         // Once the shell has drawn.
         self.ask_agents();
         let since = self.over.session.since;
@@ -535,7 +555,7 @@ impl TermPane {
                 let found = found.unwrap_or_default();
                 self.over.session.agents = Some(AgentKind::ALL.into_iter().filter(|a| found.iter().any(|f| f == a.command())).collect());
             }
-            Step::Picture(sent) => self.picture_came(sent, tx),
+            Step::Picture { ticket, sent } => self.picture_came(ticket, sent, tx),
             _ => {}
         }
         tx.instant();
@@ -547,7 +567,7 @@ impl TermPane {
     /// it's there (an agent opens a picture by its path).
     pub(crate) fn send_picture(&mut self, png: &[u8], tx: &mut Tx) {
         // One at a time: a paste key held down repeats, and each would send another copy.
-        if self.over.session.picture_out.is_some_and(|until| self.clock < until) {
+        if self.over.session.picture_out.is_some_and(|(_, until)| self.clock < until) {
             return;
         }
         if !self.takes_paths() {
@@ -559,15 +579,32 @@ impl TermPane {
             _ => Err("the server couldn't be asked".to_owned()),
         };
         // Said first: a replay answers at once.
-        self.over.session.picture_out = Some(self.clock + PICTURE_WAIT);
+        self.over.session.ticket += 1;
+        let ticket = self.over.session.ticket;
+        self.over.session.picture_out = Some((ticket, self.clock + PICTURE_WAIT));
         self.say_for(prompts::PICTURE_SENDING, PICTURE_WAIT, tx);
-        if !self.ask(Ask::Picture(Picture(png.to_vec())), move |reply| Note::Session(Step::Picture(sent(reply)))) {
+        if !self.ask(Ask::Picture(Picture(png.to_vec())), move |reply| Note::Session(Step::Picture { ticket, sent: sent(reply) })) {
             self.over.session.picture_out = None;
             self.say_for(prompts::PICTURE_NOWHERE, 4.0, tx);
         }
     }
 
-    fn picture_came(&mut self, sent: Result<String, String>, tx: &mut Tx) {
+    /// For tests: a picture's answer as if it came now.
+    #[cfg(test)]
+    pub(crate) fn picture_answered(&mut self, ticket: u64, sent: Result<String, String>, tx: &mut Tx) {
+        self.picture_came(ticket, sent, tx);
+    }
+
+    fn picture_came(&mut self, ticket: u64, sent: Result<String, String>, tx: &mut Tx) {
+        // One given up on, or not the one awaited: its path isn't typed into whatever is in
+        // front by now. Where it went is said, if it got there.
+        let awaited = self.over.session.picture_out.is_some_and(|(t, until)| t == ticket && self.clock < until);
+        if !awaited {
+            if sent.is_ok() {
+                self.say_for(prompts::PICTURE_WAITS, 8.0, tx);
+            }
+            return;
+        }
         self.over.session.picture_out = None;
         match sent {
             // Connected, and not at a password prompt, as when it left: else the path is only

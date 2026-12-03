@@ -613,9 +613,51 @@ pub fn run_remote_fed(t: &SshTarget, env: &SshEnv, script: &str, stdin: Vec<u8>)
     run_fed(remote_command(t, env, script), stdin)
 }
 
-/// `run_remote_fed` for a file's worth of input (see `transfer_command`).
-pub fn run_transfer_fed(t: &SshTarget, env: &SshEnv, script: &str, stdin: Vec<u8>) -> Result<RemoteRun, OpError> {
-    run_fed(transfer_command(t, env, script), stdin)
+/// `run_remote_fed` for a file's worth of input (see `transfer_command`), for a script that
+/// answers in a few words: past `limit` it's ended, and only the first 64 KB of what it prints
+/// is kept, so a server that never stops talking can't fill this computer's memory.
+pub fn run_transfer_fed(t: &SshTarget, env: &SshEnv, script: &str, stdin: Vec<u8>, limit: std::time::Duration) -> Result<RemoteRun, OpError> {
+    const KEPT: usize = 64 * 1024;
+    let mut cmd = transfer_command(t, env, script);
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(spawn_error)?;
+    if let Some(mut pipe) = child.stdin.take() {
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(&stdin);
+        });
+    }
+    fn kept(pipe: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let mut chunk = [0u8; 8192];
+                // What comes past the first part is read and dropped: the script mustn't stall.
+                while let Ok(n) = pipe.read(&mut chunk) {
+                    if n == 0 {
+                        break;
+                    }
+                    let room = KEPT.saturating_sub(out.len());
+                    out.extend_from_slice(&chunk[..n.min(room)]);
+                }
+            }
+            out
+        })
+    }
+    let (stdout, stderr) = (kept(child.stdout.take()), kept(child.stderr.take()));
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait()? {
+            Some(status) => break status,
+            None if start.elapsed() >= limit => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(OpError::failed("The server didn't answer in time."));
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    };
+    let (stdout, stderr) = (stdout.join().unwrap_or_default(), stderr.join().unwrap_or_default());
+    Ok(RemoteRun { code: status.code(), stdout, stderr })
 }
 
 fn run_fed(mut cmd: Command, stdin: Vec<u8>) -> Result<RemoteRun, OpError> {

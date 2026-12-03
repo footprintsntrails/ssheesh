@@ -62,8 +62,9 @@ stray=$(patches "$desk/Cargo.toml" | awk -F '\t' -v want="{ git = \"https://gith
 
 # 2. saturating-time with the fix for Windows.
 for lock in "$root/Cargo.lock" "$desk/Cargo.lock"; do
-  grep -A1 '^name = "saturating-time"$' "$lock" | grep -qE '^version = "(0\.([6-9]|[1-9][0-9]+)|[1-9][0-9]*)\.' ||
-    fail "$lock: saturating-time is older than 0.6.0, which hangs Tor on Windows"
+  # Every copy in it, not just one: an older one beside it would still be built.
+  old=$(grep -A1 '^name = "saturating-time"$' "$lock" | grep '^version = ' | grep -vE '^version = "(0\.([6-9]|[1-9][0-9]+)|[1-9][0-9]*)\.' || true)
+  [ -z "$old" ] || fail "$lock: saturating-time older than 0.6.0 ($old), which hangs Tor on Windows"
 done
 
 # 3. Lock files: "name compat version" for every crates.io package. Versions Cargo would unify

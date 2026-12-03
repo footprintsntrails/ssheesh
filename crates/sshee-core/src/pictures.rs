@@ -8,6 +8,9 @@ use crate::ssh::{run_transfer_fed, RemoteRun, SshEnv, SshTarget};
 /// The largest picture sent, in bytes.
 pub const MAX_BYTES: usize = 20 * 1024 * 1024;
 
+/// How long sending one may take, Tor's slow routes included.
+const SENDING: std::time::Duration = std::time::Duration::from_secs(590);
+
 /// How many days a pasted picture stays on the server. Older ones go with the next paste.
 const KEPT_DAYS: u32 = 7;
 
@@ -25,9 +28,12 @@ pub fn paste(t: &SshTarget, env: &SshEnv, png: Vec<u8>) -> Result<String, OpErro
     if png.len() > MAX_BYTES {
         return Err(OpError::failed(format!("The picture is over {} MB.", MAX_BYTES / 1024 / 1024)));
     }
-    let png = crate::scrub::scrub_bytes(png.clone()).map_or(png, |(clean, _)| clean);
+    // A picture that can't be read through for what it says of itself isn't sent as it is.
+    let Some((png, _)) = crate::scrub::scrub_bytes(png) else {
+        return Err(OpError::failed("The clipboard's picture can't be read."));
+    };
     let name = format!("pasted-{:016x}{:016x}.png", crate::files::unguessable(), crate::files::unguessable());
-    answer(run_transfer_fed(t, env, &script(&name, png.len()), png)?, &name)
+    answer(run_transfer_fed(t, env, &script(&name, png.len()), png, SENDING)?, &name)
 }
 
 /// The path the script printed, or why there's none.

@@ -580,6 +580,8 @@ impl PaneView {
     pub fn set_look(&mut self, look: Look) {
         self.presenter.set_look(look);
         self.stale = true;
+        // Rows kept for a glide were drawn under the old look (names not yet dotted).
+        self.glide.stop();
     }
 
     /// The view line the find bar's match starts on, when it is in view: its place is kept
@@ -652,6 +654,7 @@ impl PaneView {
         let shown = self.presenter.reveal(&screen, line, col);
         if shown {
             self.stale = true;
+            self.glide.stop();
         }
         shown
     }

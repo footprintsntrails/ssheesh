@@ -692,3 +692,31 @@ fn a_tab_keeps_its_width_while_its_marks_come_and_go() {
     assert!(w.tree().contains("Connecting") || w.rt.find("connecting").is_some(), "no mark");
     assert_eq!(w.rect(&key).unwrap()[2], width);
 }
+
+/// A picture that comes back after it was given up on isn't typed into whatever is in front.
+#[test]
+fn a_picture_given_up_on_is_never_pasted_later() {
+    let mut w = in_tmux();
+    w.click("server-1");
+    w.rt.update(|s, tx| s.paste(&picture(500), tx));
+    w.settle();
+    let ticket = w.rt.state.panes.values().map(|p| p.over.session.ticket()).max().unwrap();
+    // Ten minutes, and a moment more.
+    for _ in 0..10 {
+        w.rt.frame(60.0);
+    }
+    for _ in 0..3 {
+        w.rt.frame(0.5);
+    }
+    let notes = |w: &Window| w.rt.state.panes.values().filter_map(|p| p.over.links.note.as_ref().map(|(n, _)| n.clone())).collect::<Vec<_>>();
+    assert!(notes(&w).iter().any(|n| n.contains("didn't answer in time")), "{:?}", notes(&w));
+    let before = w.written(0);
+    w.rt.update(|s, tx| {
+        for pane in s.panes.values_mut() {
+            pane.picture_answered(ticket, Ok("/home/deploy/.cache/ssheesh/pictures/pasted-9.png".into()), tx);
+        }
+    });
+    w.settle();
+    assert_eq!(w.written(0), before, "a late path was typed");
+    assert!(notes(&w).iter().any(|n| n.contains("The picture is on the server")));
+}
