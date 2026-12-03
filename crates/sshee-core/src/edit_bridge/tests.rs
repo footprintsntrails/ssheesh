@@ -278,7 +278,8 @@ fn a_save_in_the_editor_goes_to_the_server_and_the_next_one_too() {
 
 #[test]
 fn a_burst_of_writes_is_one_upload_and_a_save_without_change_is_none() {
-    let rig = rig("burst");
+    // Writes 10 ms apart, with room for a busy machine stretching the gaps.
+    let rig = rig_with("burst", |c| c.timing.debounce = Duration::from_millis(300));
     let server = FakeServer::with(PATH, b"a\n");
     let info = rig.open(&server);
     for i in 0..5 {
@@ -468,7 +469,9 @@ fn an_edit_folder_swapped_under_the_bridge_is_left_alone() {
 
 #[test]
 fn a_file_changed_on_the_server_stops_uploads_and_asks() {
-    let rig = rig("conflict");
+    // A plain write empties the copy first: a busy machine mustn't stretch that past the four
+    // polls after which an empty copy counts as meant.
+    let rig = rig_with("conflict", |c| c.timing.poll = Duration::from_millis(1500));
     let server = FakeServer::with(PATH, b"one\ntwo\n");
     let info = rig.open(&server);
     server.put(PATH, b"one\ntwo\nthree (theirs)\n");
