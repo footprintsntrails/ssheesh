@@ -134,8 +134,11 @@ Everything remote runs through the system `ssh`, with connection sharing where i
 What's planned next. The order may still change.
 
 - **Docker and services.** Per-container stats, and updates you can roll back. systemd services, and version history for config files.
-- **Workspaces.** A workspace per project, a drop-down terminal and a tray monitor. App lock, and `ssh://` links.
-- **Sync.** Encrypted sync through a folder you pick, with no account.
+- **Workspaces.** A workspace per project, a drop-down terminal and a tray monitor. App lock, and `ssh://` links. Server cards that show ping, tags and the terminal's last line.
+- **Sync.** Encrypted sync and backups through a folder you pick, WebDAV, S3 or a GitHub Gist, with no account.
+- **Terminals.** Type into several at once, clickable IP addresses and `host:port`, and `sz`/`rz` file transfers.
+- **Transfers.** Pause, resume and retry uploads and downloads, and pick up where they stopped after a dropped connection.
+- **Stats and Files.** GPU use, and stopping programs from Stats. PDFs and tables in Files' preview. How long a terminal has been connected, in the status bar.
 - **Along the way:** signed builds for macOS and Windows, and a built-in SSH connection on Windows, since its `ssh` can't share connections.
 
 See what changed in each version in the [changelog](CHANGELOG.md).
