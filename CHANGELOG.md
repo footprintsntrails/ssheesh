@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.5 — clicks in OpenCode and Claude Code, and pasted files
+
+- **Buttons in OpenCode take clicks again on servers with an older tmux** (3.4 and before, as Ubuntu 24.04 has). SSHeesh told the program the pointer had moved between pressing the button and letting go; tmux before 3.5 then lost the letting go, so no button worked and a few clicks selected a word instead.
+- **Selecting text by dragging inside Claude Code holds.** The same moves broke a drag into many short ones.
+- **Paste or drop .txt and .md files into a server's terminal**, as pictures: they go to `~/.cache/ssheesh/files` there and their paths are pasted, so an agent reads them. PNG pictures can be dropped too. Up to 10 files at once, text files up to 5 MB and pictures up to 20 MB; like pasted pictures, they're removed after a week, and nothing else in that folder is touched. Other files, and any that can't go this way, still ask which folder to upload into.
+- **Click "[Image #1]" in Claude Code** (or a pasted file's path) to see it beside the terminal, on its own, with a × to close it.
+- **Files: select rows and a card in the corner downloads them** into your Downloads folder with one click.
+- **"Show in folder" after a download opens the folder it's in, with the file selected.** On Windows it opened some other folder.
+
 ## 1.1.4 — scrolling in Claude Code, and faster when you scroll fast
 
 - **Scrolling inside Claude Code, vim and other programs is as quick as before 1.1.0, and smooth.** 1.1.0 sent such programs one step per notch of the wheel and slid their whole screen, header and input box too; now they get every step, and draw it themselves. The terminal's own history still glides.
