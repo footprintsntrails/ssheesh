@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.6 — "[Image #1]" opens with a click
+
+- **A click on "[Image #1]" in Claude Code opens the picture.** 1.1.5 said "Click to open" but opened it only with Ctrl+click, as other links inside programs that take the mouse.
+- **Links inside such programs (Claude Code, OpenCode, vim) say "Ctrl+click to open"** (⌘-click on a Mac): a plain click there is the program's.
+
 ## 1.1.5 — clicks in OpenCode and Claude Code, and pasted files
 
 - **Buttons in OpenCode take clicks again on servers with an older tmux** (3.4 and before, as Ubuntu 24.04 has). SSHeesh told the program the pointer had moved between pressing the button and letting go; tmux before 3.5 then lost the letting go, so no button worked and a few clicks selected a word instead.
