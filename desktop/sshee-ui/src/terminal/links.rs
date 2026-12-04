@@ -122,13 +122,20 @@ fn open_key(mods: Mods, platform: Platform) -> bool {
     }
 }
 
-/// What a link says under the pointer: where a disguised one goes, and how to open it.
-pub(crate) fn hint_text(link: &Link, platform: Platform, asked: bool) -> String {
-    let _ = platform;
+/// What a link says under the pointer: where a disguised one goes, and how to open it. In a
+/// program that takes the mouse (`program_clicks`: Claude Code, OpenCode, vim) a plain click is
+/// the program's, so the hint names the open key; a pasted picture's "[Image #N]" opens with a
+/// plain click there too (the program does nothing with one).
+pub(crate) fn hint_text(link: &Link, platform: Platform, asked: bool, program_clicks: bool) -> String {
+    let click = if program_clicks && link.kind != LinkKind::Pasted {
+        if platform == Platform::Mac { "⌘-click" } else { "Ctrl+click" }
+    } else {
+        "Click"
+    };
     match (link.disguised, asked) {
-        (true, true) => format!("Goes to {}. Click again to open", link.target),
-        (true, false) => format!("Goes to {}. Click to open", link.target),
-        (false, _) => "Click to open".to_owned(),
+        (true, true) => format!("Goes to {}. {click} again to open", link.target),
+        (true, false) => format!("Goes to {}. {click} to open", link.target),
+        (false, _) => format!("{click} to open"),
     }
 }
 
@@ -219,6 +226,22 @@ impl TermPane {
         self.clicked(&link, link.click(true, clicks, has_selection), tx);
         tx.instant();
         true
+    }
+
+    /// A plain press on "[Image #N]" in a program that takes the mouse (the press goes on to
+    /// the program too): the picture opens a beat later, unless a second click or a drag
+    /// ([`Self::link_dragged`]) came first.
+    pub(crate) fn pasted_clicked(&mut self, line: usize, col: u16, clicks: u32, tx: &mut Tx) {
+        if self.link_at(line, col).is_some_and(|(link, ..)| link.kind == LinkKind::Pasted) {
+            self.link_clicked(line, col, clicks, tx);
+        } else {
+            self.over.links.waiting = None;
+        }
+    }
+
+    /// The press became a drag: the link under it doesn't open.
+    pub(crate) fn link_dragged(&mut self) {
+        self.over.links.waiting = None;
     }
 
     /// A plain press on a cell, which also starts a selection as any press does: on a link it
@@ -376,7 +399,10 @@ pub(crate) fn hint(pane: &TermPane, t: &'static Theme, m: &CellMetrics) -> Optio
     let links = &pane.over.links;
     let said = match (&links.note, &links.hover) {
         (Some((note, _)), _) => note.clone(),
-        (None, Some(h)) if h.hint_shown => hint_text(&h.link, pane.platform, links.asked.as_deref() == Some(h.link.target.as_str())),
+        (None, Some(h)) if h.hint_shown => {
+            let program_clicks = sshee_term::input::mouse_goes_to_program(&pane.view.borrow().modes, false, pane.platform);
+            hint_text(&h.link, pane.platform, links.asked.as_deref() == Some(h.link.target.as_str()), program_clicks)
+        }
         _ => return None,
     };
     let [w, h] = pane.area?;
@@ -414,10 +440,15 @@ mod tests {
 
     #[test]
     fn a_link_says_how_to_open_it_and_a_disguised_one_where_it_goes() {
-        assert_eq!(hint_text(&link(false), Platform::Other, false), "Click to open");
-        assert_eq!(hint_text(&link(false), Platform::Mac, false), "Click to open");
-        assert_eq!(hint_text(&link(true), Platform::Windows, false), "Goes to https://example.com/docs. Click to open");
-        assert_eq!(hint_text(&link(true), Platform::Other, true), "Goes to https://example.com/docs. Click again to open");
+        assert_eq!(hint_text(&link(false), Platform::Other, false, false), "Click to open");
+        assert_eq!(hint_text(&link(false), Platform::Mac, false, false), "Click to open");
+        assert_eq!(hint_text(&link(true), Platform::Windows, false, false), "Goes to https://example.com/docs. Click to open");
+        assert_eq!(hint_text(&link(true), Platform::Other, true, false), "Goes to https://example.com/docs. Click again to open");
+        // In a program that takes the mouse a plain click is the program's.
+        assert_eq!(hint_text(&link(false), Platform::Windows, false, true), "Ctrl+click to open");
+        assert_eq!(hint_text(&link(false), Platform::Mac, false, true), "⌘-click to open");
+        let picture = Link { kind: LinkKind::Pasted, target: "3".into(), ..link(false) };
+        assert_eq!(hint_text(&picture, Platform::Windows, false, true), "Click to open", "a pasted picture opens with a click anywhere");
     }
 
     #[test]

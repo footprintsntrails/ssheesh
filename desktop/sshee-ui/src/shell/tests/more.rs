@@ -1460,10 +1460,39 @@ fn a_pasted_picture_numbered_by_an_agent_opens_on_its_own_beside_and_its_cross_c
     w.wait(0.5);
     assert_eq!(w.pane().numbered_picture(1), Some(second));
 
+    // In Claude Code, which takes the mouse, a plain click on it opens it too (the press still
+    // reaches the program); a path there says Ctrl+click.
+    if let Some(open) = w.rt.state.bench.tabs().iter().find(|t| t.kind == TabKind::Files).map(|t| t.id) {
+        w.rt.update(|s, tx| s.close_tab(open, tx));
+        w.settle();
+    }
+    w.feed(0, b"\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h");
+    // Found by its text: the terminal was narrower while the preview was open beside it.
+    let line = w.line_of("> [Image #1]");
+    let (x, y) = w.cell(line, 5);
+    w.rt.pointer_move(x, y);
+    w.rt.frame(1.0 / 60.0);
+    w.rt.pointer_down(x, y);
+    w.rt.frame(1.0 / 60.0);
+    w.rt.pointer_up(x, y);
+    w.wait(0.6);
+    let (press, release) = (format!("\u{1b}[<0;6;{}M", line + 1), format!("\u{1b}[<0;6;{}m", line + 1));
+    assert!(w.written(0).contains(&press) && w.written(0).contains(&release), "the program got the click: {:?}", w.written(0));
+    let picture = w.rt.state.bench.tabs().iter().find(|t| t.kind == TabKind::Files).map(|t| t.id).expect("a plain click opened it");
+    assert_eq!(w.rt.state.bench.tab(picture).and_then(|t| t.title.clone()).as_deref(), Some("pasted-2.png"));
+    w.rt.update(|s, tx| s.close_tab(picture, tx));
+    w.settle();
+    // A drag across it is the program's selection, and opens nothing.
+    w.drag((x, y), (x + 40.0, y));
+    w.wait(0.6);
+    assert!(w.rt.state.bench.tabs().iter().all(|t| t.kind != TabKind::Files), "a drag opened the picture");
+    w.feed(0, b"\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?1006l");
+
     // A text file pasted the same way keeps its path on screen: that opens on its own too.
     w.feed(0, b"\r\n/home/deploy/.cache/ssheesh/files/pasted-9-notes.md ");
     w.settle();
-    ctrl_click(&mut w, 1, 10);
+    let line = w.line_of("/home/deploy/.cache/ssheesh/files/");
+    ctrl_click(&mut w, line, 10);
     let text = w.rt.state.bench.tabs().iter().find(|t| t.kind == TabKind::Files).map(|t| t.id).expect("the file opened beside");
     assert!(w.rt.state.bench.tab(text).is_some_and(|t| t.preview));
     assert_eq!(w.rt.state.bench.tab(text).and_then(|t| t.title.clone()).as_deref(), Some("pasted-9-notes.md"));

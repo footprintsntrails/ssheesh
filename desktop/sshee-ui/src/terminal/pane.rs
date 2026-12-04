@@ -1009,6 +1009,8 @@ impl TermPane {
                 if mouse_goes_to_program(&modes, mods.shift, self.platform) {
                     self.gesture = Gesture::Report { button: MouseButton::Left, at: (line, col), dragged: false };
                     self.mouse_report(line, col, MouseAction::Press(MouseButton::Left), mods, tx);
+                    // "[Image #N]" opens with a plain click even here (`links.rs`).
+                    self.pasted_clicked(line, col, d.clicks, tx);
                     return;
                 }
                 // A plain click on a link opens it a beat later (`links.rs`); it starts a
@@ -1042,6 +1044,7 @@ impl TermPane {
                             return;
                         }
                         self.gesture = Gesture::Report { button: b, at, dragged: true };
+                        self.link_dragged();
                     }
                     let modes = self.view.borrow().modes;
                     if matches!(modes.mouse, MouseProtocol::Drag | MouseProtocol::Any) {
