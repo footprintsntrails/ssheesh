@@ -1382,6 +1382,123 @@ fn a_tabs_menu_takes_the_keyboard_and_return_on_it_just_opened_does_nothing() {
     assert!(w.rt.state.bench.together(tabs[0], tabs[1]));
 }
 
+/// A picture SSHeesh pasted, shown by an agent as "[Image #1]" in place of its path: a click on
+/// that opens the picture on its own beside the terminal (no folder, no address bar), and its ×
+/// closes it. A number SSHeesh didn't paste says so. A conversation started over, whose numbers
+/// start again, gives the number to the new picture.
+#[test]
+fn a_pasted_picture_numbered_by_an_agent_opens_on_its_own_beside_and_its_cross_closes_it() {
+    let mut w = linux();
+    w.click("server-1");
+    let term = w.rt.state.bench.active_id().unwrap();
+    let first = "/home/deploy/.cache/ssheesh/pictures/pasted-1.png";
+    w.rt.update(|s, tx| s.active_pane().unwrap().pictures_pasted(&[first.to_owned()], tx));
+    // Claude Code puts the number where the path went.
+    w.feed(0, b"> [Image #1] what is this?");
+    w.wait(0.5);
+    assert_eq!(w.pane().numbered_picture(1), Some(first));
+
+    let ctrl_click = |w: &mut Window, line: usize, col: u16| {
+        let (x, y) = w.cell(line, col);
+        w.rt.pointer_move(x, y);
+        w.settle();
+        w.hold(CTRL);
+        w.rt.pointer_down(x, y);
+        w.rt.frame(1.0 / 60.0);
+        w.rt.pointer_up(x, y);
+        w.settle();
+        w.hold(Mods::default());
+    };
+    ctrl_click(&mut w, 0, 5);
+    let preview = w.rt.state.bench.tabs().iter().find(|t| t.kind == TabKind::Files).map(|t| t.id).expect("the picture opened beside");
+    // Clicked again: the same preview, not another tab.
+    w.rt.update(|s, _| {
+        s.bench.focus(term);
+    });
+    w.settle();
+    ctrl_click(&mut w, 0, 5);
+    assert_eq!(w.rt.state.bench.tabs().iter().filter(|t| t.kind == TabKind::Files).count(), 1, "one preview per terminal");
+    // The machine's Files is another tab: a preview is never it.
+    let mut browse = preview;
+    w.rt.update(|s, tx| browse = s.open_files_on(WEB, None, tx));
+    assert_ne!(browse, preview, "Files opened in the preview");
+    w.rt.update(|s, tx| s.close_tab(browse, tx));
+    w.settle();
+    w.rt.update(|s, _| {
+        s.bench.focus(preview);
+    });
+    w.settle();
+    assert!(w.rt.state.bench.tab(preview).is_some_and(|t| t.preview));
+    assert_eq!(w.rt.state.bench.tab(preview).and_then(|t| t.title.clone()).as_deref(), Some("pasted-1.png"));
+    assert!(w.rt.state.bench.together(term, preview), "beside the terminal");
+    assert_eq!(w.rt.state.screens.files[&preview].browser.asked(), "/home/deploy/.cache/ssheesh/pictures");
+    assert!(w.rt.find("preview-close").is_some(), "its ×");
+    assert!(w.rt.find("files-body").is_none(), "no folder list beside it");
+    // The × closes it, and the terminal has the window again.
+    w.click("preview-close");
+    assert!(w.rt.state.bench.tabs().iter().all(|t| t.kind != TabKind::Files));
+    assert_eq!(w.rt.state.bench.active_id(), Some(term));
+
+    // A number this terminal didn't paste: said, nothing opens.
+    w.feed(0, b"\r\n[Image #7]");
+    w.settle();
+    ctrl_click(&mut w, 1, 3);
+    assert!(w.rt.state.bench.tabs().iter().all(|t| t.kind != TabKind::Files));
+    assert!(w.pane().over.links.note.as_ref().is_some_and(|(n, _)| n.contains("didn't paste this picture")));
+
+    // A picture pasted at a shell keeps its path as text and gets no number; the next one,
+    // pasted into Claude Code, gets the number that turns up.
+    w.feed(0, b"\x1b[2J\x1b[H");
+    w.rt.update(|s, tx| s.active_pane().unwrap().pictures_pasted(&["/home/deploy/.cache/ssheesh/pictures/pasted-shell.png".to_owned()], tx));
+    w.wait(0.5);
+
+    // /clear: the screen is cleared and the next picture is "[Image #1]" again.
+    w.feed(0, b"\x1b[2J\x1b[H");
+    let second = "/home/deploy/.cache/ssheesh/pictures/pasted-2.png";
+    w.rt.update(|s, tx| s.active_pane().unwrap().pictures_pasted(&[second.to_owned()], tx));
+    w.feed(0, b"> [Image #1]");
+    w.wait(0.5);
+    assert_eq!(w.pane().numbered_picture(1), Some(second));
+
+    // A text file pasted the same way keeps its path on screen: that opens on its own too.
+    w.feed(0, b"\r\n/home/deploy/.cache/ssheesh/files/pasted-9-notes.md ");
+    w.settle();
+    ctrl_click(&mut w, 1, 10);
+    let text = w.rt.state.bench.tabs().iter().find(|t| t.kind == TabKind::Files).map(|t| t.id).expect("the file opened beside");
+    assert!(w.rt.state.bench.tab(text).is_some_and(|t| t.preview));
+    assert_eq!(w.rt.state.bench.tab(text).and_then(|t| t.title.clone()).as_deref(), Some("pasted-9-notes.md"));
+}
+
+/// Rows selected in a server's Files tab: a card in the bottom right corner downloads them into
+/// Downloads with one click; with nothing selected, or another tab on screen, there is none.
+#[test]
+fn selected_files_offer_a_download_in_the_corner() {
+    use sshee_app::files::{protocol::Item, Want};
+    let mut w = linux();
+    w.click("server-1");
+    let (term, files) = w.files_beside(sshee_app::workbench::layout::Dir::Row);
+    w.rt.update(|s, _| {
+        s.bench.focus(files);
+    });
+    w.settle();
+    assert!(w.rt.find("selection-download").is_none(), "nothing selected yet");
+    w.rt.update(|s, _| s.screens.files.get_mut(&files).unwrap().browser.select_only("notes.md"));
+    w.settle();
+    assert!(w.rt.find("selection-download").is_some() && w.tree().contains("notes.md"), "{}", w.tree());
+    w.click("selection-download");
+    let wants: Vec<Want> = std::mem::take(&mut w.world.lock().unwrap().files).into_iter().map(|a| a.want).collect();
+    assert!(
+        wants.iter().any(|want| matches!(want, Want::Download { items, .. } if items == &[Item { path: "/home/deploy/notes.md".into(), is_dir: false }])),
+        "{wants:?}"
+    );
+    // The terminal on screen: its Files tab's selection isn't offered.
+    w.rt.update(|s, _| {
+        s.bench.focus(term);
+    });
+    w.settle();
+    assert!(w.rt.find("selection-card").is_none());
+}
+
 impl Window {
     /// Files on web-7731 beside (`Dir::Row`) or under (`Dir::Col`) the terminal on screen,
     /// listing a folder, with the keyboard still in the terminal.
@@ -1541,4 +1658,57 @@ fn a_scrolled_history_glides_to_its_place_and_not_under_reduced_motion() {
         assert!(w.rt.find("gliding").is_none());
         assert_ne!(w.pane().view.borrow().display_offset, 0);
     }
+}
+
+/// Selecting by dragging in a program that has the mouse (Claude Code, OpenCode): between the
+/// press and the release only moves with the button go, never a hover report, which told the
+/// program the button had come up mid-drag and ended its selection.
+#[test]
+fn a_drag_in_a_program_reports_only_moves_with_the_button() {
+    let (mut w, _) = with_tmux();
+    w.click("server-1");
+    w.feed(0, b"\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006hhello world, select me\r\n");
+    w.settle();
+    let (x0, y) = w.cell(0, 1);
+    let (x1, _) = w.cell(0, 12);
+    w.rt.pointer_move(x0, y);
+    w.rt.frame(1.0 / 60.0);
+    w.drag((x0, y), (x1, y));
+    let reports = w.written(0);
+    let press = reports.find("\u{1b}[<0;2;1M").expect("the press");
+    let between = &reports[press..];
+    assert!(between.ends_with("\u{1b}[<0;13;1m"), "{reports:?}");
+    assert!(between.contains("[<32;"), "the drag's moves: {reports:?}");
+    assert!(!between.contains("[<35;"), "no hover report inside the drag: {reports:?}");
+}
+
+/// A hover report ("moved, no button") between a press and its release: tmux before 3.5 takes
+/// the release's button from the event before it, so the release was of no button and never
+/// reached OpenCode, whose tabs and folded tool lists then dropped every click. While a button
+/// is down, only the drag reports moves.
+#[test]
+fn no_hover_report_comes_between_a_press_and_its_release() {
+    let (mut w, _) = with_tmux();
+    w.click("server-1");
+    w.feed(0, b"\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h[ Yes ]  [ No ]\r\n");
+    w.settle();
+    let (x, y) = w.cell(0, 2);
+    w.rt.pointer_move(x - 20.0, y + 10.0);
+    w.rt.frame(1.0 / 60.0);
+    w.rt.pointer_move(x, y);
+    w.rt.frame(1.0 / 60.0);
+    w.rt.pointer_down(x, y);
+    w.rt.frame(1.0 / 60.0);
+    // A tremble inside the click.
+    w.rt.pointer_move(x + 3.0, y + 1.0);
+    w.rt.frame(1.0 / 60.0);
+    w.rt.pointer_up(x, y);
+    w.settle();
+    let reports = w.written(0);
+    let press = reports.find("[<0;3;1M").expect("the press");
+    assert_eq!(&reports[press - 1..], "\u{1b}[<0;3;1M\u{1b}[<0;3;1m", "{reports:?}");
+    // Hovering after the release is reported again.
+    w.rt.pointer_move(x + 60.0, y);
+    w.rt.frame(1.0 / 60.0);
+    assert!(w.written(0).ends_with('M') && w.written(0).len() > reports.len(), "{:?}", w.written(0));
 }

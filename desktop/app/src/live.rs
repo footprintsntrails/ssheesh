@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use sshee_app::dropped::Pasted;
 use sshee_app::model::{ReconnectMode, Settings, WelcomeMode};
 use sshee_app::settings_store::SettingsStore;
 use sshee_app::workbench::{Server, Tab};
@@ -1062,12 +1063,12 @@ impl TermLink for LiveLink {
         };
         let durable = ssh && self.0.durable.load(Ordering::Relaxed);
         let needs_tmux = matches!(ask, Ask::Rows | Ask::History { .. } | Ask::Scroll { .. } | Ask::Cwd | Ask::PaneInfo);
-        let needs_server = matches!(ask, Ask::FindPath { .. } | Ask::Agents | Ask::Picture(_));
+        let needs_server = matches!(ask, Ask::FindPath { .. } | Ask::Agents | Ask::Picture(_) | Ask::Files(_));
         if (needs_tmux && !durable) || (needs_server && !ssh) {
             return false;
         }
         // The program in a container's terminal doesn't see the server's files.
-        if matches!(ask, Ask::Picture(_)) && self.0.run.is_some() {
+        if matches!(ask, Ask::Picture(_) | Ask::Files(_)) && self.0.run.is_some() {
             return false;
         }
         let (env, key, inner) = (self.0.env.clone(), self.0.key.clone(), self.0.clone());
@@ -1094,6 +1095,33 @@ impl TermLink for LiveLink {
                     }))),
                     _ => None,
                 },
+                // Read here, off the window's thread, and sent one after another, in order. The
+                // first that fails is why, named (those sent before it go with the folder's
+                // weekly tidy).
+                Ask::Files(files) => match &target {
+                    Target::Ssh(t) => {
+                        let n = files.len();
+                        let mut sent = Vec::with_capacity(n);
+                        let mut why = None;
+                        for f in files {
+                            let went = read_pasted(&f.path, f.kind.max_bytes()).and_then(|bytes| match f.kind {
+                                Pasted::Picture => sshee_core::pictures::paste(t, &env, bytes),
+                                Pasted::Text => sshee_core::pictures::paste_text_file(t, &env, &f.name, bytes),
+                            });
+                            match went {
+                                Ok(path) => sent.push(path),
+                                Err(e) => {
+                                    failed(&e);
+                                    let gone = if sent.is_empty() { String::new() } else { format!("{} of {n} went; ", sent.len()) };
+                                    why = Some(format!("{gone}{}: {}", f.name, e.message));
+                                    break;
+                                }
+                            }
+                        }
+                        Some(Reply::Files(why.map_or(Ok(sent), Err)))
+                    }
+                    _ => None,
+                },
                 Ask::Agents => sshee_core::agents::detect(&target, &env).map_err(ok).ok().map(Reply::Agents),
             };
             done(reply);
@@ -1103,10 +1131,38 @@ impl TermLink for LiveLink {
     }
 }
 
+/// A pasted or dropped file of this computer's, read whole if it's no bigger than `max`.
+fn read_pasted(path: &std::path::Path, max: u64) -> Result<Vec<u8>, sshee_core::OpError> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|e| sshee_core::OpError::failed(e.to_string()))?;
+    let mut bytes = Vec::new();
+    // One byte past the most: more than that is refused rather than cut short.
+    file.take(max + 1).read_to_end(&mut bytes).map_err(|e| sshee_core::OpError::failed(e.to_string()))?;
+    if bytes.len() as u64 > max {
+        return Err(sshee_core::OpError::failed(format!("it's over {} MB.", max / 1024 / 1024)));
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use sshee_core::HostSource;
+
+    /// What the window lets through for a paste is what the server side takes: the limits are
+    /// kept in two crates that don't depend on each other.
+    #[test]
+    fn the_windows_limits_for_pasted_files_are_the_servers() {
+        assert_eq!(Pasted::Picture.max_bytes(), sshee_core::pictures::MAX_BYTES as u64);
+        assert_eq!(Pasted::Text.max_bytes(), sshee_core::pictures::MAX_TEXT_BYTES);
+        let dir = std::env::temp_dir().join(format!("sshee-read-pasted-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.md"), "12345").unwrap();
+        assert_eq!(read_pasted(&dir.join("a.md"), 5).unwrap(), b"12345");
+        assert!(read_pasted(&dir.join("a.md"), 4).unwrap_err().message.starts_with("it's over"));
+        assert!(read_pasted(&dir.join("gone.md"), 5).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// A Tor switch that failed says nothing in a toast (the warning does); connections
     /// still follow the way ssh goes now, so none stays around Tor once it's on.

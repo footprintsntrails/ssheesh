@@ -60,6 +60,19 @@ pub enum Ask {
     Agents,
     /// A pasted picture: put on the server (`sshee_core::pictures`).
     Picture(Picture),
+    /// Files of this computer's pasted or dropped (pictures, .txt, .md): put on the server
+    /// the same way, in that order.
+    Files(Vec<PastedFile>),
+}
+
+/// A file of this computer's on its way to the server ([`Ask::Files`]), read by the link off
+/// the window's thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PastedFile {
+    /// Its name here ("notes.md"): a text file keeps it there.
+    pub name: String,
+    pub kind: sshee_app::dropped::Pasted,
+    pub path: std::path::PathBuf,
 }
 
 /// A picture from the clipboard, as PNG. Its `Debug` says only how big it is.
@@ -98,6 +111,8 @@ pub enum Reply {
     Agents(Vec<String>),
     /// Where the picture is on the server, or why it isn't.
     Picture(Result<String, String>),
+    /// Where the files are on the server (in the order asked), or why they aren't.
+    Files(Result<Vec<String>, String>),
 }
 
 /// Where a link puts its answer, from any thread. `None`: it couldn't be had.
@@ -170,6 +185,8 @@ pub enum Wish {
     /// A clicked path that was found: Files shows `dir` beside the terminal, with `name`
     /// picked out and opened (`None`: the folder itself), at `lines` (first and last).
     ShowPath { dir: String, name: Option<String>, lines: Option<(u32, u32)> },
+    /// A file SSHeesh pasted here (`~/.cache/ssheesh`), clicked: shown on its own beside.
+    Preview { dir: String, name: String },
     /// "Browse files in this folder": Files at the folder the shell is in, when it's known.
     BrowseFiles(Option<String>),
     /// Files dropped on this terminal wait for the folder its shell is in, to upload there

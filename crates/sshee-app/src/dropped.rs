@@ -122,9 +122,54 @@ pub fn start_folder(found: Option<String>) -> String {
     found.filter(|f| !f.trim().is_empty() && !crate::paths::has_hidden(f)).unwrap_or_else(|| "~".to_owned())
 }
 
+/// What a file of this computer's is when pasted or dropped on a server's terminal: sent into
+/// SSHeesh's own folder there, its path typed (as a picture from the clipboard is).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pasted {
+    /// A PNG picture (`~/.cache/ssheesh/pictures`, sshee-core's `pictures::paste`).
+    Picture,
+    /// A `.txt` or `.md` (`~/.cache/ssheesh/files`, `pictures::paste_text_file`).
+    Text,
+}
+
+/// The most files sent at once that way.
+pub const MAX_PASTED: usize = 10;
+
+impl Pasted {
+    /// By the file's name: `None` for anything else, which a drop uploads into a folder you
+    /// pick and a paste won't send.
+    pub fn of(name: &str) -> Option<Pasted> {
+        let ending = local_name(name).rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+        match ending.as_deref() {
+            Some("png") => Some(Pasted::Picture),
+            Some("txt" | "md") => Some(Pasted::Text),
+            _ => None,
+        }
+    }
+
+    /// The largest sent, in bytes: sshee-core's `pictures::MAX_BYTES` and `MAX_TEXT_BYTES`
+    /// (the app checks they agree; this crate doesn't depend on that one).
+    pub fn max_bytes(self) -> u64 {
+        match self {
+            Pasted::Picture => 20 * 1024 * 1024,
+            Pasted::Text => 5 * 1024 * 1024,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_and_text_files_go_as_pastes_and_nothing_else_does() {
+        assert_eq!(Pasted::of("/home/me/shot.PNG"), Some(Pasted::Picture));
+        assert_eq!(Pasted::of("C:\\Users\\me\\План.md"), Some(Pasted::Text));
+        assert_eq!(Pasted::of("notes.txt"), Some(Pasted::Text));
+        for other in ["photo.jpg", "run.sh", "notes.md.exe", "md", "archive.tar.gz"] {
+            assert_eq!(Pasted::of(other), None, "{other}");
+        }
+    }
 
     /// The terminal's folder comes from the server: one that could show as another isn't
     /// where the question starts.

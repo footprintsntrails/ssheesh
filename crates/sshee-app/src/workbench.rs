@@ -287,6 +287,10 @@ pub struct Tab {
     pub agent: Option<String>,
     /// A terminal opened into a container: a shell there, or its logs.
     pub container: Option<ContainerRef>,
+    /// Files showing one file pasted into a terminal, on its own beside it: never the
+    /// machine's Files tab ([`Workbench::open_files`]), not kept between runs, and not among
+    /// the tabs closed lately.
+    pub preview: bool,
 }
 
 impl Tab {
@@ -341,6 +345,8 @@ pub struct Open {
     pub agent: Option<String>,
     /// A terminal into a container.
     pub container: Option<ContainerRef>,
+    /// A Files tab showing one pasted file on its own ([`Tab::preview`]).
+    pub preview: bool,
 }
 
 /// The tabs as they're kept between runs: the row in order, the tab you were on, and whether
@@ -649,6 +655,7 @@ impl Workbench {
             needs_you: false,
             agent: open.agent,
             container: open.container,
+            preview: open.preview && kind == TabKind::Files,
         };
         // Next to the tab you were on there; a machine's first tab ends the row.
         let at = self.anchor_on(server).and_then(|a| self.index_of(a)).map_or(self.tabs.len(), |i| i + 1);
@@ -712,7 +719,9 @@ impl Workbench {
     /// server, to the main menu); the last tab of all, to the main menu.
     pub fn close(&mut self, id: TabId) -> Option<Tab> {
         let tab = self.remove(id)?;
-        self.closed.insert(0, ClosedTab { server: tab.server.clone(), kind: tab.kind, title: tab.title.clone(), path: tab.path.clone(), container: tab.container.clone() });
+        if !tab.preview {
+            self.closed.insert(0, ClosedTab { server: tab.server.clone(), kind: tab.kind, title: tab.title.clone(), path: tab.path.clone(), container: tab.container.clone() });
+        }
         self.closed.truncate(CLOSED_KEPT);
         Some(tab)
     }
@@ -793,7 +802,7 @@ impl Workbench {
         while !self.closed.is_empty() {
             let c = self.closed.remove(0);
             if self.server(&c.server).is_some() {
-                return Some(self.open_with(c.kind, &c.server, Open { title: c.title, path: c.path, agent: None, container: c.container }));
+                return Some(self.open_with(c.kind, &c.server, Open { title: c.title, path: c.path, agent: None, container: c.container, preview: false }));
             }
         }
         None
@@ -804,7 +813,7 @@ impl Workbench {
     pub fn reopen_closed_at(&mut self, index: usize) -> Option<TabId> {
         let c = self.closed.get(index).filter(|c| self.server(&c.server).is_some())?.clone();
         self.closed.remove(index);
-        Some(self.open_with(c.kind, &c.server, Open { title: c.title, path: c.path, agent: None, container: c.container }))
+        Some(self.open_with(c.kind, &c.server, Open { title: c.title, path: c.path, agent: None, container: c.container, preview: false }))
     }
 
     /// The tabs Ctrl+Tab and the numbers go through: every machine's, in the row's order; with
@@ -895,7 +904,7 @@ impl Workbench {
     /// Files on a machine: a machine has one Files tab, so the one it has comes to the screen,
     /// and only a machine without one gets a new tab.
     pub fn open_files(&mut self, server: &str) -> TabId {
-        let has = self.tabs_on(server).find(|t| t.kind == TabKind::Files).map(|t| t.id);
+        let has = self.tabs_on(server).find(|t| t.kind == TabKind::Files && !t.preview).map(|t| t.id);
         match has {
             Some(id) => {
                 self.land_on(id);
@@ -907,9 +916,17 @@ impl Workbench {
 
     /// What to keep for the next run.
     pub fn saved(&self) -> SavedTabs {
+        // A pasted file's preview isn't kept: its terminal comes back on its own.
+        let kept: Vec<&Tab> = self.tabs.iter().filter(|t| !t.preview).collect();
+        let order: Vec<TabId> = kept.iter().map(|t| t.id).collect();
+        let place = |id: TabId| order.iter().position(|t| *t == id);
+        let active = self.active_id().and_then(|id| match place(id) {
+            Some(i) => Some(i),
+            // On a preview: the tab beside it.
+            None => order.iter().position(|t| self.together(id, *t)),
+        });
         SavedTabs {
-            tabs: self
-                .tabs
+            tabs: kept
                 .iter()
                 .map(|t| SavedTab {
                     server: t.server.clone(),
@@ -921,10 +938,10 @@ impl Workbench {
                     container: t.container.clone(),
                 })
                 .collect(),
-            active: self.active_id().and_then(|id| self.index_of(id)),
+            active,
             sidebar_hidden: !self.sidebar,
-            splits: self.layout.saved(&self.tabs.iter().map(|t| t.id).collect::<Vec<_>>()),
-            last_on: self.last_on.iter().filter_map(|(server, id)| Some((server.clone(), self.index_of(*id)?))).collect(),
+            splits: self.layout.saved(&order),
+            last_on: self.last_on.iter().filter_map(|(server, id)| Some((server.clone(), place(*id)?))).collect(),
             closed: self
                 .closed
                 .iter()
@@ -967,6 +984,7 @@ impl Workbench {
                 needs_you: false,
                 agent: None,
                 container: t.container.clone().filter(|_| kind == TabKind::Terminal),
+                preview: false,
             });
             if saved.active == Some(i) {
                 active = Some(id);

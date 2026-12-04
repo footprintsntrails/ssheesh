@@ -259,6 +259,40 @@ pub(crate) fn show_path(s: &mut crate::shell::Shell, from: sshee_app::workbench:
     s.settle(tx);
 }
 
+/// A file pasted into tab `from`'s terminal (a picture or a text file SSHeesh put in
+/// `~/.cache/ssheesh`), clicked: a tab of its own beside the terminal shows the file alone,
+/// with a × that closes it (`sshee_app::workbench::Tab::preview`). The terminal's preview
+/// already beside it shows the new file instead: one preview per terminal.
+pub(crate) fn preview_path(s: &mut crate::shell::Shell, from: sshee_app::workbench::TabId, dir: &str, name: &str, tx: &mut rune::Tx) {
+    use sshee_app::workbench::{Open, TabKind};
+    let Some(server) = s.bench.tab(from).map(|t| t.server.clone()) else { return };
+    let beside = s.bench.tabs().iter().find(|t| t.preview && t.server == server && s.bench.together(from, t.id)).map(|t| t.id);
+    let files = match beside {
+        Some(id) => {
+            s.bench.set_title(id, Some(name.to_owned()));
+            s.bench.focus(id);
+            id
+        }
+        None => {
+            let open = Open { title: Some(name.to_owned()), path: Some(dir.to_owned()), preview: true, ..Open::default() };
+            s.bench.open_with(TabKind::Files, &server, open)
+        }
+    };
+    s.settle(tx);
+    crate::screens::files::show_path(s, files, &sshee_app::paths::join(dir, name));
+    if !s.bench.together(from, files) {
+        s.bench.pair(from, files);
+    }
+    s.settle(tx);
+}
+
+/// Where SSHeesh puts what's pasted into a server's terminal (sshee-core's `pictures`): a file
+/// clicked there is shown on its own ([`preview_path`]).
+pub(crate) fn is_pasted_folder(dir: &str) -> bool {
+    let dir = dir.trim_end_matches('/');
+    dir.ends_with("/.cache/ssheesh/pictures") || dir.ends_with("/.cache/ssheesh/files")
+}
+
 // ---- the agents' buttons
 
 /// The agents the terminal's server has, where 0.10 showed them: in the terminal's header,

@@ -488,6 +488,10 @@ fn run_after(s: &mut Shell, tab: TabId, after: After) {
 
 /// Does `after`, unless what was typed into the open file would be lost: then it asks first.
 pub(super) fn guarded(s: &mut Shell, tab: TabId, after: After) {
+    // A preview on its own has no folder to go to (the mouse's back and forward buttons).
+    if super::is_preview(s, tab) && matches!(after, After::Go(_) | After::Back | After::Forward | After::Up) {
+        return;
+    }
     match dirty(s, tab).map(ops::discard_question) {
         Some(question) => {
             if let Some(state) = s.screens.files.get_mut(&tab) {
@@ -1903,6 +1907,7 @@ fn preview(s: &Shell, id: TabId, t: &'static Theme, width: Option<f32>) -> Optio
     }
     head = head.child(toolbar_button(t, "preview-close", Icon::Close, "Close preview").size(HEAD_BUTTON, HEAD_BUTTON).on_press_tx(move |s: &mut Shell, tx| {
         guarded(s, id, After::Close);
+        super::close_preview_if_done(s, id, tx);
         tx.instant();
     }));
     let pane = col().key("files-preview").h_full().border_sides([0.0, 0.0, 0.0, 1.0], t.hair2).child(head);
@@ -2112,6 +2117,16 @@ pub fn page(s: &Shell, tab: &Tab, t: &'static Theme, _cx: &mut Cx<Shell>) -> El 
     let key = format!("files-tab-{}", id.0);
     let Some(state) = s.screens.files.get(&id) else { return col().key(key).w_full().h_full() };
     let width = pane_width(state);
+    let on_layout = move |s: &mut Shell, rect: [f32; 4]| {
+        if let Some(st) = s.screens.files.get_mut(&id) {
+            st.ui.width = rect[2];
+        }
+    };
+    // A pasted file beside its terminal: the file alone, no folder, no address bar.
+    if super::is_preview(s, id) {
+        let open = preview(s, id, t, None).unwrap_or_else(|| opening(s, id, t));
+        return col().key(key).w_full().h_full().child(open).on_layout(on_layout);
+    }
     let beside = layout::preview_width(width, wanted_preview(s, state));
     let mut body = row().key("files-body").w_full().grow(1.0).min_h(0.0);
     match (preview(s, id, t, beside), beside) {
@@ -2120,11 +2135,28 @@ pub fn page(s: &Shell, tab: &Tab, t: &'static Theme, _cx: &mut Cx<Shell>) -> El 
         (Some(open), Some(_)) => body = body.child(list(s, id, t)).child(grip(t, id)).child(open),
         (None, _) => body = body.child(list(s, id, t)),
     }
-    col().key(key).w_full().h_full().child(toolbar(s, id, t, width)).child(body).on_layout(move |s: &mut Shell, rect: [f32; 4]| {
-        if let Some(st) = s.screens.files.get_mut(&id) {
-            st.ui.width = rect[2];
-        }
-    })
+    col().key(key).w_full().h_full().child(toolbar(s, id, t, width)).child(body).on_layout(on_layout)
+}
+
+/// A preview on its own while its file is on the way: its name, and the × that closes it.
+fn opening(s: &Shell, id: TabId, t: &'static Theme) -> El {
+    let name = s.bench.tab(id).and_then(|tab| tab.title.clone()).unwrap_or_default();
+    let head = row()
+        .key("preview-head")
+        .w_full()
+        .h(ROW)
+        .items_center()
+        .gap(8.0)
+        .pl(14.0)
+        .pr(4.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.hair2)
+        .child(text(s.text_shown(&name).into_owned()).font(theme::TEXT_BOLD).color(t.l1).single_line().truncate().shrink().min_w(0.0))
+        .child(spacer())
+        .child(toolbar_button(t, "preview-close", Icon::Close, "Close preview").size(HEAD_BUTTON, HEAD_BUTTON).on_press_tx(move |s: &mut Shell, tx| {
+            s.close_tab(id, tx);
+            tx.instant();
+        }));
+    col().key("files-preview").w_full().h_full().child(head).child(centered(vec![text("Opening…").font(theme::NOTE).color(t.l2)]))
 }
 
 // ---- over the window
@@ -2190,6 +2222,8 @@ fn tab_overlay(s: &Shell, id: TabId, t: &'static Theme, cx: &mut Cx<Shell>) -> O
         let answer = move |yes: bool| {
             move |s: &mut Shell, tx: &mut Tx| {
                 answer_confirm(s, id, yes);
+                // "Close preview" with unsaved changes, said yes to: the tab goes too.
+                super::close_preview_if_done(s, id, tx);
                 tx.instant();
             }
         };

@@ -5,11 +5,13 @@
 //! (`sshee_app::transfers::Transfer::card`, `sshee_app::files::Notice`). Names and paths in
 //! them go through `Shell::text_shown`, for streamer mode.
 
-use rune::{col, el, row, text, El};
-use sshee_app::transfers::Kind;
+use rune::{col, el, row, text, El, Tx};
+use sshee_app::transfers::{files_label, Kind};
+use sshee_app::workbench::TabKind;
 
 use crate::icons::{icon, Icon};
 use crate::kit::popover::popover;
+use crate::kit::push::{push_button, Push};
 use crate::shell::Shell;
 use crate::theme::{self, Theme};
 
@@ -23,10 +25,13 @@ fn cross(t: &Theme, name: String) -> El {
 /// The cards, or nothing when nothing runs and nothing is to be said.
 pub fn view(s: &Shell, t: &'static Theme) -> Option<El> {
     let (toasts, transfers) = (crate::shell::notes::toast_cards(s, t), s.screens.transfers.items());
-    if toasts.is_empty() && transfers.is_empty() {
+    let selection = selection_card(s, t);
+    if toasts.is_empty() && transfers.is_empty() && selection.is_none() {
         return None;
     }
     let mut stack = col().key("transfers").pin(None, None, Some(14.0), Some(theme::STATUS_HEIGHT + 12.0)).w(WIDTH).gap(8.0);
+    // Farthest from the corner: it stays while the rows are selected.
+    stack = stack.children(selection);
     for tr in transfers {
         let card = tr.card();
         let id = tr.id;
@@ -67,4 +72,37 @@ pub fn view(s: &Shell, t: &'static Theme) -> Option<El> {
     }
     // The toasts nearest the corner, newest last.
     Some(stack.children(toasts))
+}
+
+/// A server's Files tab on screen with rows selected: what they are, and a button that downloads
+/// them into this computer's Downloads folder (the menu's Download, one click away).
+fn selection_card(s: &Shell, t: &'static Theme) -> Option<El> {
+    // Not over a pasted file's preview: that file came from this computer.
+    let tab = s.bench.active().filter(|tab| tab.kind == TabKind::Files && !tab.preview)?.id;
+    let state = s.screens.files.get(&tab).filter(|st| st.browser.server() != "local")?;
+    let names = state.browser.selected().to_vec();
+    if names.is_empty() {
+        return None;
+    }
+    let label = files_label(&names);
+    let button = push_button(t, "Download to Downloads", Push::Primary, true).key("selection-download").on_press_tx(move |s: &mut Shell, tx: &mut Tx| {
+        super::files::download(s, tab, &names);
+        tx.instant();
+    });
+    Some(
+        popover(t, WIDTH)
+            .key("selection-card")
+            .px(12.0)
+            .py(10.0)
+            .gap(8.0)
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .items_center()
+                    .child(icon(Icon::Download, 14.0, t.l2on))
+                    .child(text(s.text_shown(&label).into_owned()).font(theme::TAB_NAME).color(t.l1).single_line().truncate().grow(1.0).min_w(0.0)),
+            )
+            .child(button),
+    )
 }

@@ -16,13 +16,13 @@ use std::time::Duration;
 
 use rune::Tx;
 use sshee_app::agents::AgentKind;
-use sshee_app::dropped::{typed_quote, ShellKind};
+use sshee_app::dropped::{typed_quote, Pasted, ShellKind, MAX_PASTED};
 use sshee_app::prompts::{self, HostKey};
 use sshee_term::links::{resolve_path, LinkKind};
 use sshee_term::osc::Progress;
 use sshee_term::present::Link;
 
-use super::overlays::{Ask, Looked, Note, Picture, Reply, Wish};
+use super::overlays::{Ask, Looked, Note, PastedFile, Picture, Reply, Wish};
 use super::pane::TermPane;
 use super::LinkStatus;
 
@@ -43,9 +43,10 @@ pub enum Step {
     PaneInfo { ticket: u64, info: Option<(bool, String)> },
     /// The agents the server has.
     Agents(Option<Vec<String>>),
-    /// Where a pasted picture is on the server, or why it isn't.
     /// The picture sent as `ticket`: where it is on the server, or why it isn't.
     Picture { ticket: u64, sent: Result<String, String> },
+    /// The files sent as `ticket`: where they are on the server, or why they aren't.
+    Files { ticket: u64, sent: Result<Vec<String>, String> },
     /// The shell's folder, as tmux knows it, for what starts here (`Launch`).
     Folder { ticket: u64, cwd: Option<String> },
 }
@@ -86,9 +87,11 @@ const PICTURE_WAIT: f64 = 600.0;
 /// A pane's session state.
 #[derive(Default)]
 pub struct Session {
-    /// A pasted picture is on its way; given up on then (pane clock).
-    /// A pasted picture is on its way: its ticket, and when it's given up on (pane clock).
+    /// A pasted picture or pasted files are on their way: the ticket, and when they're given up
+    /// on (pane clock).
     picture_out: Option<(u64, f64)>,
+    /// What's out is this many files (0: a picture): the words when it's given up on.
+    files_out: usize,
     /// When the status last changed (pane clock).
     since: f64,
     /// "Back online" shows until then; `true`: the shell in tmux is where it was.
@@ -236,7 +239,10 @@ impl TermPane {
         if let Some((_, until)) = self.over.session.picture_out {
             if clock >= until {
                 self.over.session.picture_out = None;
-                self.say_for(&prompts::picture_failed("the server didn't answer in time."), 6.0, tx);
+                let late = "the server didn't answer in time.";
+                let n = self.over.session.files_out;
+                let note = if n > 0 { prompts::files_failed(n, late) } else { prompts::picture_failed(late) };
+                self.say_for(&note, 6.0, tx);
                 changed = true;
             } else {
                 tx.wake_after(Duration::from_secs_f64(until - clock));
@@ -481,7 +487,10 @@ impl TermPane {
         let Some(f) = self.over.session.following.take() else { return };
         self.end_looking_note(&f);
         let lines = if name.is_some() { f.lines } else { None };
-        self.over.wish(Wish::ShowPath { dir, name, lines });
+        match name {
+            Some(name) if crate::screens::prompts::is_pasted_folder(&dir) => self.over.wish(Wish::Preview { dir, name }),
+            name => self.over.wish(Wish::ShowPath { dir, name, lines }),
+        }
     }
 
     /// The "Looking for…" note goes with the search it was for.
@@ -556,6 +565,7 @@ impl TermPane {
                 self.over.session.agents = Some(AgentKind::ALL.into_iter().filter(|a| found.iter().any(|f| f == a.command())).collect());
             }
             Step::Picture { ticket, sent } => self.picture_came(ticket, sent, tx),
+            Step::Files { ticket, sent } => self.files_came(ticket, sent, tx),
             _ => {}
         }
         tx.instant();
@@ -582,10 +592,118 @@ impl TermPane {
         self.over.session.ticket += 1;
         let ticket = self.over.session.ticket;
         self.over.session.picture_out = Some((ticket, self.clock + PICTURE_WAIT));
+        self.over.session.files_out = 0;
         self.say_for(prompts::PICTURE_SENDING, PICTURE_WAIT, tx);
         if !self.ask(Ask::Picture(Picture(png.to_vec())), move |reply| Note::Session(Step::Picture { ticket, sent: sent(reply) })) {
             self.over.session.picture_out = None;
             self.say_for(prompts::PICTURE_NOWHERE, 4.0, tx);
+        }
+    }
+
+    /// Files of this computer's pasted or dropped on a server's terminal: when every one is a
+    /// picture (a PNG, whatever its name says) or a text file (.txt, .md) they go to the
+    /// server, as a pasted picture does, and their paths are pasted once they're there. Only
+    /// their sizes and a picture's first bytes are read here; the link reads the rest.
+    pub(crate) fn send_files(&mut self, paths: &[std::path::PathBuf]) -> FilesSent {
+        let kinds: Option<Vec<Pasted>> = paths.iter().map(|p| Pasted::of(&p.to_string_lossy())).collect();
+        let Some(kinds) = kinds.filter(|k| !k.is_empty()) else { return FilesSent::NotOurs };
+        // A folder called "notes.md" isn't a text file, nor a JPEG called "shot.png" a PNG.
+        if !paths.iter().zip(&kinds).all(|(p, k)| p.is_file() && (*k != Pasted::Picture || starts_png(p))) {
+            return FilesSent::NotOurs;
+        }
+        // One at a time, as pictures: a held paste key would send copy after copy.
+        if self.over.session.picture_out.is_some_and(|(_, until)| self.clock < until) {
+            return FilesSent::Busy;
+        }
+        if paths.len() > MAX_PASTED {
+            return FilesSent::Refused(prompts::files_too_many(MAX_PASTED));
+        }
+        if !self.takes_paths() {
+            return FilesSent::Refused(prompts::FILES_NOWHERE.to_owned());
+        }
+        let mut files = Vec::with_capacity(paths.len());
+        for (path, kind) in paths.iter().zip(kinds) {
+            let name = sshee_app::dropped::local_name(&path.to_string_lossy()).to_owned();
+            match std::fs::metadata(path) {
+                Ok(m) if m.len() > kind.max_bytes() => return FilesSent::Refused(prompts::file_too_big(&self.masked(name), kind.max_bytes() / 1024 / 1024)),
+                Ok(_) => {}
+                Err(e) => return FilesSent::Refused(prompts::file_unreadable(&self.masked(name), &e.to_string())),
+            }
+            files.push(PastedFile { name, kind, path: path.clone() });
+        }
+        self.note_active();
+        let n = files.len();
+        let sent = |reply| match reply {
+            Some(Reply::Files(sent)) => sent,
+            _ => Err("the server couldn't be asked".to_owned()),
+        };
+        self.over.session.ticket += 1;
+        let ticket = self.over.session.ticket;
+        // Each file has the link's time to go (sent one after another).
+        let wait = PICTURE_WAIT * n as f64;
+        self.over.session.picture_out = Some((ticket, self.clock + wait));
+        self.over.session.files_out = n;
+        if !self.ask(Ask::Files(files), move |reply| Note::Session(Step::Files { ticket, sent: sent(reply) })) {
+            self.over.session.picture_out = None;
+            return FilesSent::Refused(prompts::FILES_NOWHERE.to_owned());
+        }
+        FilesSent::Going(prompts::files_sending(n), wait)
+    }
+
+    /// Files copied and pasted: [`Self::send_files`], and what it says.
+    pub(crate) fn paste_files(&mut self, paths: &[std::path::PathBuf], tx: &mut Tx) {
+        match self.send_files(paths) {
+            FilesSent::Going(note, wait) => self.say_for(&note, wait, tx),
+            FilesSent::Busy => {}
+            FilesSent::NotOurs => self.say_for(prompts::FILE_PASTE, 4.0, tx),
+            FilesSent::Refused(why) => self.say_for(&why, 5.0, tx),
+        }
+    }
+
+    /// Files dropped: [`Self::send_files`]. False: they don't go that way, now or at all, and
+    /// the window asks which folder to upload them into instead.
+    pub(crate) fn drop_files(&mut self, paths: &[std::path::PathBuf], tx: &mut Tx) -> bool {
+        match self.send_files(paths) {
+            FilesSent::Going(note, wait) => {
+                self.say_for(&note, wait, tx);
+                true
+            }
+            FilesSent::Busy | FilesSent::NotOurs | FilesSent::Refused(_) => false,
+        }
+    }
+
+    fn files_came(&mut self, ticket: u64, sent: Result<Vec<String>, String>, tx: &mut Tx) {
+        let awaited = self.over.session.picture_out.is_some_and(|(t, until)| t == ticket && self.clock < until);
+        if !awaited {
+            if sent.is_ok() {
+                self.say_for(prompts::FILES_WAIT, 8.0, tx);
+            }
+            return;
+        }
+        self.over.session.picture_out = None;
+        if sent.is_ok() {
+            self.over.session.files_out = 0;
+        }
+        match sent {
+            Ok(paths) => {
+                let typed: Option<Vec<String>> = paths.iter().map(|p| typed_path(p)).collect();
+                match typed.filter(|_| self.takes_paths()) {
+                    Some(typed) => {
+                        self.paste_text(&format!("{} ", typed.join(" ")), tx);
+                        let pictures: Vec<String> = paths.iter().filter(|p| p.contains("/.cache/ssheesh/pictures/")).cloned().collect();
+                        if !pictures.is_empty() {
+                            self.pictures_pasted(&pictures, tx);
+                        }
+                        self.say_for(&prompts::files_sent(paths.len()), 2.0, tx);
+                    }
+                    None => self.say_for(prompts::FILES_WAIT, 8.0, tx),
+                }
+            }
+            Err(why) => {
+                let why = self.masked(why);
+                let n = self.over.session.files_out.max(1);
+                self.say_for(&prompts::files_failed(n, &why), 6.0, tx);
+            }
         }
     }
 
@@ -609,10 +727,11 @@ impl TermPane {
         match sent {
             // Connected, and not at a password prompt, as when it left: else the path is only
             // said.
-            Ok(path) => match typed_quote(&path, ShellKind::Posix).filter(|_| self.takes_paths()) {
-                Some(quoted) => {
-                    let plain = path.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c));
-                    self.paste_text(&format!("{} ", if plain { &path } else { &quoted }), tx);
+            Ok(path) => match typed_path(&path).filter(|_| self.takes_paths()) {
+                Some(typed) => {
+                    self.paste_text(&format!("{typed} "), tx);
+                    // An agent may show "[Image #N]" in its place: that's this picture.
+                    self.pictures_pasted(std::slice::from_ref(&path), tx);
                     self.say_for(prompts::PICTURE_SENT, 2.0, tx);
                 }
                 None => self.say_for(prompts::PICTURE_WAITS, 8.0, tx),
@@ -778,6 +897,35 @@ fn agents_of(reply: Option<Reply>) -> Option<Vec<String>> {
         Some(Reply::Agents(list)) => Some(list),
         _ => None,
     }
+}
+
+
+/// What [`TermPane::send_files`] did with files pasted or dropped.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum FilesSent {
+    /// On their way: what to say, and for how long.
+    Going(String, f64),
+    /// Others are on their way: a paste key held down sends nothing more.
+    Busy,
+    /// Not pictures and text files: a paste says what may be pasted, a drop asks where.
+    NotOurs,
+    /// They are, but can't go now, and why.
+    Refused(String),
+}
+
+/// Whether the file starts as a PNG does (its first eight bytes).
+fn starts_png(path: &std::path::Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 8];
+    std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && head == *b"\x89PNG\r\n\x1a\n"
+}
+
+/// A path on the server as it's pasted: bare when it's only letters, digits and "/._-" (an
+/// agent reads it as it is), else quoted for the shell. `None`: it holds a control character.
+fn typed_path(path: &str) -> Option<String> {
+    let quoted = typed_quote(path, ShellKind::Posix)?;
+    let plain = path.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c));
+    Some(if plain { path.to_owned() } else { quoted })
 }
 
 #[cfg(test)]

@@ -615,6 +615,10 @@ impl Shell {
                     crate::screens::prompts::show_path(self, id, &dir, name.as_deref(), lines, tx);
                     changed = true;
                 }
+                Wish::Preview { dir, name } => {
+                    crate::screens::prompts::preview_path(self, id, &dir, &name, tx);
+                    changed = true;
+                }
                 Wish::Folder(folder) => changed |= self.set_folder(id, &folder),
                 // The password typed above the terminal got it in: kept for its server, in the
                 // keychain (`terminal/password.rs`).

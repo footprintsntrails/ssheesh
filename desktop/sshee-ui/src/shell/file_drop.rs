@@ -1,9 +1,11 @@
 //! Files dropped on a terminal from another app (0.10's `useFileDrop`; Files takes its own,
 //! `screens::files::dropped`). On this computer's terminal their paths are typed, quoted for
-//! its shell, as any terminal app does. On a server's terminal a question asks where they go
-//! (0.10's `UploadDialog`), starting at the folder the shell is in (tmux says; else what the
-//! shell said, OSC 7; else home); the upload then runs through Files on that server, which
-//! opens at that folder with the transfer's card. The pane lights up while files are over it.
+//! its shell, as any terminal app does. On a server's terminal pictures and text files (.png,
+//! .txt, .md) go as a paste does (`TermPane::send_files`); for others a question asks where
+//! they go (0.10's `UploadDialog`), starting at the folder the shell is in (tmux says; else
+//! what the shell said, OSC 7; else home); the upload then runs through Files on that server,
+//! which opens at that folder with the transfer's card. The pane lights up while files are
+//! over it.
 //!
 //! ```text
 //! upload-layer      the dimmed window, taking every click
@@ -86,10 +88,17 @@ fn dropped_on_terminal(s: &mut Shell, id: TabId, files: &[std::path::PathBuf], t
         }
         return;
     }
-    // A server's terminal: where they go is asked, starting at the folder its shell is in.
     if files.is_empty() {
         return;
     }
+    // Pictures and text files (.png, .txt, .md) go as a paste does: into SSHeesh's own folder
+    // on the server, their paths typed, so an agent can open them. When they can't go that way
+    // (too big, too many, no connection) they're uploaded as any other files are.
+    if s.panes.get_mut(&id).is_some_and(|pane| pane.drop_files(files, tx)) {
+        return;
+    }
+    // Anything else on a server's terminal: where it goes is asked, starting at the folder
+    // its shell is in.
     s.upload = Some(UploadAsk { tab: id, server, paths: files.to_vec(), folder: TextEdit::new(String::new()), finding: true });
     match s.panes.get_mut(&id) {
         Some(pane) => pane.find_upload_folder(tx),

@@ -109,6 +109,9 @@ pub enum EditAsk {
     DiscardLeftover { id: String },
     /// "Show in folder": the system's file manager on this folder of this computer's.
     ShowFolder { path: PathBuf },
+    /// "Show in folder" on a file (or folder) of this computer's: the folder it is in, with it
+    /// selected.
+    ShowFile { path: PathBuf },
 }
 
 /// What `open` did (`edit_bridge::Opened`).

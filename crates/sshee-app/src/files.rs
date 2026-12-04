@@ -180,11 +180,14 @@ pub struct Notice {
     pub undo: Option<ops::Undo>,
     /// "Show in folder": a folder of this computer's (where a copy edited elsewhere was kept).
     pub folder: Option<std::path::PathBuf>,
+    /// "Show in folder" on a file or folder of this computer's (a download): the folder it is
+    /// in opens with it selected.
+    pub file: Option<std::path::PathBuf>,
 }
 
 impl Notice {
     pub fn new(tone: Tone, title: impl Into<String>) -> Notice {
-        Notice { tone, title: title.into(), body: None, undo: None, folder: None }
+        Notice { tone, title: title.into(), body: None, undo: None, folder: None, file: None }
     }
 
     pub fn body(mut self, body: impl Into<String>) -> Notice {

@@ -116,7 +116,7 @@ impl DemoEdit {
                     None => Vec::new(),
                 }
             }
-            EditAsk::RetryHost { .. } | EditAsk::MarkOffered { .. } | EditAsk::DiscardLeftover { .. } | EditAsk::ShowFolder { .. } => Vec::new(),
+            EditAsk::RetryHost { .. } | EditAsk::MarkOffered { .. } | EditAsk::DiscardLeftover { .. } | EditAsk::ShowFolder { .. } | EditAsk::ShowFile { .. } => Vec::new(),
             EditAsk::KeepMine { id } => {
                 if let Some((host, path)) = self.open.get(&id) {
                     files.touch(host, path);

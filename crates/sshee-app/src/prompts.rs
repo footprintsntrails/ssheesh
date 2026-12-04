@@ -221,8 +221,48 @@ pub fn typed_cd(dir: &str, shell: Shell, next: Option<&str>) -> Option<String> {
 /// What a terminal says when a folder can't be typed.
 pub const UNTYPABLE_FOLDER: &str = "Can't open it in this folder: its name has control characters in it, which a terminal would take as keystrokes.";
 
-/// A copied file pasted into a server's terminal: it's on this computer, not the server.
-pub const FILE_PASTE: &str = "A copied file can't be pasted into a server's terminal. Drag it in instead.";
+/// A copied file pasted into a server's terminal that isn't a picture or a text file: it's on
+/// this computer, not the server.
+pub const FILE_PASTE: &str = "Only pictures (.png) and .txt or .md files can be pasted into a server's terminal. Drag others in.";
+
+/// While pasted or dropped files are on their way to the server.
+pub fn files_sending(n: usize) -> String {
+    if n == 1 { "Sending the file…".to_owned() } else { format!("Sending {n} files…") }
+}
+
+/// They're there, and their paths are in the terminal.
+pub fn files_sent(n: usize) -> String {
+    if n == 1 { "The file is on the server".to_owned() } else { format!("The {n} files are on the server") }
+}
+
+/// Files pasted where nothing takes them: no connection, a container, a password prompt.
+pub const FILES_NOWHERE: &str = "Files can't be pasted here now.";
+
+/// More than [`crate::dropped::MAX_PASTED`] at once.
+pub fn files_too_many(max: usize) -> String {
+    format!("At most {max} files can be pasted at once.")
+}
+
+/// One of them is bigger than may be pasted.
+pub fn file_too_big(name: &str, max_mb: u64) -> String {
+    format!("{name} is over {max_mb} MB, too big to paste. Drag it in instead.")
+}
+
+/// Sending `n` of them failed, and why.
+pub fn files_failed(n: usize, why: &str) -> String {
+    if n == 1 { format!("Couldn't send the file: {why}") } else { format!("Couldn't send the files: {why}") }
+}
+
+/// One of them can't be read here.
+pub fn file_unreadable(name: &str, why: &str) -> String {
+    format!("Couldn't read {name}: {why}")
+}
+
+/// "[Image #N]" clicked that this terminal didn't paste, or pasted before it was opened.
+pub const PICTURE_UNKNOWN: &str = "SSHeesh didn't paste this picture here, so it doesn't know which file it is.";
+
+/// They're on the server, but their paths couldn't go into the terminal any more.
+pub const FILES_WAIT: &str = "The files are on the server, in ~/.cache/ssheesh";
 
 /// While a pasted picture is on its way to the server.
 pub const PICTURE_SENDING: &str = "Sending the picture…";

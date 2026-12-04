@@ -212,6 +212,8 @@ fn note(s: &mut Shell, notice: Notice) {
     if let Some(undo) = notice.undo {
         // Back on the machine it moved on, through the tab that moved it, whatever is on screen.
         toast = toast.action("Undo", move |s| undo_move(s, &undo));
+    } else if let Some(path) = notice.file {
+        toast = toast.action("Show in folder", move |s| s.edit_ask(sshee_app::files::edit::EditAsk::ShowFile { path: path.clone() }));
     } else if let Some(path) = notice.folder {
         toast = toast.action("Show in folder", move |s| s.edit_ask(sshee_app::files::edit::EditAsk::ShowFolder { path: path.clone() }));
     }
@@ -603,6 +605,21 @@ pub fn open_from(s: &mut Shell, tab: TabId, dir: &str, name: &str) {
 pub fn close_file(s: &mut Shell, tab: TabId) {
     if let Some(state) = s.screens.files.get_mut(&tab) {
         state.editor = None;
+    }
+}
+
+/// Tab `tab` shows one pasted file on its own ([`sshee_app::workbench::Tab::preview`]): no
+/// folder, no address bar, and its × closes the tab.
+pub(crate) fn is_preview(s: &Shell, tab: TabId) -> bool {
+    s.bench.tab(tab).is_some_and(|t| t.preview)
+}
+
+/// A preview whose file was closed (its ×, after any question about unsaved changes) is
+/// nothing more: the tab goes, and the terminal has the room back.
+pub(crate) fn close_preview_if_done(s: &mut Shell, tab: TabId, tx: &mut rune::Tx) {
+    let done = s.screens.files.get(&tab).is_some_and(|st| st.editor.is_none() && st.reveal.is_none());
+    if done && is_preview(s, tab) {
+        s.close_tab(tab, tx);
     }
 }
 
@@ -1713,6 +1730,18 @@ mod tests {
         w.answer(Answer::Downloaded { id, result: Err(Failure::new(FailureKind::Cancelled, "Cancelled.")) });
         assert!(w.s.screens.transfers.items().is_empty());
         assert_eq!(w.titles(), ["Download stopped"]);
+
+        // A finished one: "Show in folder" shows the file itself where it landed, by the path
+        // as this computer wrote it (Explorer opened its own default folder for "C:/…").
+        download(&mut w.s, w.tab, &["notes.md".into()]);
+        let [Want::Download { id, .. }] = w.wants()[..] else { panic!() };
+        let landed = std::path::PathBuf::from("C:\\Users\\dev\\Downloads\\notes.md");
+        w.answer(Answer::Downloaded { id, result: Ok(vec![landed.display().to_string()]) });
+        let (done, toast) = w.s.screens.notes.toasts().last().map(|(id, t)| (id, t.clone())).unwrap();
+        assert_eq!((toast.title.as_str(), toast.action.as_ref().map(|(l, _)| l.as_str())), ("Downloaded notes.md", Some("Show in folder")));
+        edit_asks(&w);
+        w.s.act_on_toast(done);
+        assert_eq!(edit_asks(&w), [sshee_app::files::edit::EditAsk::ShowFile { path: landed }]);
     }
 
     #[test]

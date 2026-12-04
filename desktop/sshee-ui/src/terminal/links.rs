@@ -12,12 +12,13 @@
 //! A program's link whose text isn't where it goes (`Link::disguised`) is asked about first, as
 //! 0.10 asked: the first Ctrl+click only says where it goes, the second opens it.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Duration;
 
 use rune::{text, El, Mods, Tx};
 use sshee_term::input::Platform;
-use sshee_term::links::{LinkClick, LinkKind, CLICK_WAIT_MS};
+use sshee_term::links::{find_links, LinkClick, LinkKind, CLICK_WAIT_MS};
 use sshee_term::present::{Link, Role};
 
 use super::metrics::CellMetrics;
@@ -30,6 +31,12 @@ const HINT_DELAY: f64 = 0.5;
 
 /// How long a note about a click stays ("Copied the path").
 const NOTE_FOR: f64 = 2.5;
+
+/// How long after a picture's path is pasted a new "[Image #N]" on screen is taken for it.
+const NUMBERING_FOR: f64 = 15.0;
+
+/// How often the screen is looked at for that meanwhile.
+const NUMBERING_EVERY: f64 = 0.25;
 
 /// The link under the pointer.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,6 +74,36 @@ pub struct Links {
     /// A plain click on a link, opened at this clock unless it turns out to be a double click
     /// or a drag.
     waiting: Option<(Link, f64)>,
+    /// The pictures pasted here and the numbers an agent gave them.
+    pictures: Pictures,
+}
+
+/// Pictures SSHeesh pasted into this terminal, by the number an agent shows in place of the
+/// path ("[Image #3]", Claude Code). Which number is a picture's is seen, not guessed: after
+/// its path goes in, the number whose "[Image #N]" turns up once more on screen is its. So a
+/// conversation started over (whose numbers start again at 1) takes the new picture.
+#[derive(Debug, Default)]
+pub(crate) struct Pictures {
+    numbered: HashMap<u32, String>,
+    /// Pasted, no number seen yet, in the order they went in.
+    waiting: Vec<String>,
+    /// How many times each number was on screen when the first of them went in.
+    before: HashMap<u32, usize>,
+    /// When a number stops being looked for (pane clock).
+    until: f64,
+}
+
+/// How many times each "[Image #N]" is on these lines.
+fn numbers_on(lines: impl Iterator<Item = String>) -> HashMap<u32, usize> {
+    let mut counts = HashMap::new();
+    for line in lines {
+        for link in find_links(&line).into_iter().filter(|l| l.kind == LinkKind::Pasted) {
+            if let Ok(n) = link.target.parse() {
+                *counts.entry(n).or_insert(0) += 1;
+            }
+        }
+    }
+    counts
 }
 
 impl Links {
@@ -222,7 +259,66 @@ impl TermPane {
                 }
             }
             LinkKind::Path => self.follow_path(link, tx),
+            LinkKind::Pasted => match link.target.parse().ok().and_then(|n: u32| self.over.links.pictures.numbered.get(&n).cloned()) {
+                Some(path) => self.follow_path(&Link { kind: LinkKind::Path, target: path, ..link.clone() }, tx),
+                None => self.say_for(sshee_app::prompts::PICTURE_UNKNOWN, 4.0, tx),
+            },
         }
+    }
+
+    /// Pictures' paths went in, in this order (`session.rs`): the next "[Image #N]"s to turn
+    /// up are theirs. Each paste starts over: one whose path stayed text (no agent there)
+    /// doesn't take the number meant for the next.
+    pub(crate) fn pictures_pasted(&mut self, paths: &[String], tx: &mut Tx) {
+        let before = self.numbers_on_screen();
+        let pictures = &mut self.over.links.pictures;
+        pictures.before = before;
+        pictures.until = self.clock + NUMBERING_FOR;
+        pictures.waiting = paths.to_vec();
+        tx.wake_after(Duration::from_secs_f64(NUMBERING_EVERY));
+    }
+
+    /// How many times each "[Image #N]" is on screen now.
+    fn numbers_on_screen(&self) -> HashMap<u32, usize> {
+        let rows = self.size().rows as usize;
+        let mut view = self.view.borrow_mut();
+        let lines: Vec<String> = (0..rows).filter_map(|l| view.shown(l).map(|r| r.text.clone())).collect();
+        numbers_on(lines.into_iter())
+    }
+
+    /// Numbers that turned up for pictures waiting for one. True: one was given.
+    fn number_pictures(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        if self.over.links.pictures.waiting.is_empty() {
+            return false;
+        }
+        if clock >= self.over.links.pictures.until {
+            self.over.links.pictures.waiting.clear();
+            return false;
+        }
+        let now = self.numbers_on_screen();
+        let pictures = &mut self.over.links.pictures;
+        let mut new: Vec<u32> = now.iter().filter(|(n, count)| **count > pictures.before.get(n).copied().unwrap_or(0)).map(|(n, _)| *n).collect();
+        new.sort_unstable();
+        let mut given = false;
+        for n in new {
+            if pictures.waiting.is_empty() {
+                break;
+            }
+            let path = pictures.waiting.remove(0);
+            pictures.numbered.insert(n, path);
+            pictures.before.insert(n, now[&n]);
+            given = true;
+        }
+        if !pictures.waiting.is_empty() {
+            tx.wake_after(Duration::from_secs_f64(NUMBERING_EVERY));
+        }
+        given
+    }
+
+    /// For tests: the path a number stands for here.
+    #[cfg(test)]
+    pub(crate) fn numbered_picture(&self, n: u32) -> Option<&str> {
+        self.over.links.pictures.numbered.get(&n).map(String::as_str)
     }
 
     /// Says something about the last click where the hint goes, for a moment: "Copied the
@@ -241,7 +337,7 @@ impl TermPane {
     /// The hint shows once the pointer has rested, and a note goes when its time is up. A
     /// plain click that waited out its beat with nothing selected opens its link.
     pub(crate) fn poll_links(&mut self, clock: f64, tx: &mut Tx) -> bool {
-        let mut changed = false;
+        let mut changed = self.number_pictures(clock, tx);
         if let Some((link, at)) = self.over.links.waiting.clone() {
             if clock + 1e-6 >= at {
                 self.over.links.waiting = None;

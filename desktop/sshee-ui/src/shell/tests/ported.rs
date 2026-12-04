@@ -43,6 +43,15 @@ impl TermLink for TmuxIn {
             Ask::Picture(p) if p.0.len() == 900 => Some(LinkReply::Picture(Err("Connection to 203.0.113.17 closed".into()))),
             Ask::Picture(p) if p.0.len() > 1_000 => Some(LinkReply::Picture(Err("No space left on device".into()))),
             Ask::Picture(_) => Some(LinkReply::Picture(Ok("/home/deploy/.cache/ssheesh/pictures/pasted-1.png".into()))),
+            // As the server names them: a picture in its folder, a text file under its own name.
+            Ask::Files(files) => Some(LinkReply::Files(Ok(files
+                .iter()
+                .enumerate()
+                .map(|(i, f)| match f.kind {
+                    sshee_app::dropped::Pasted::Picture => format!("/home/deploy/.cache/ssheesh/pictures/pasted-{}.png", i + 1),
+                    sshee_app::dropped::Pasted::Text => format!("/home/deploy/.cache/ssheesh/files/pasted-{}-{}", i + 1, f.name.replace(' ', "_")),
+                })
+                .collect()))),
             _ => None,
         });
         true
@@ -531,6 +540,65 @@ fn a_picture_pasted_on_a_server_goes_there_and_its_path_is_pasted() {
     w.rt.update(|s, tx| s.paste(&cells, tx));
     w.settle();
     assert!(w.written(0).ends_with("\x1b[200~42\x1b[201~"));
+}
+
+/// Text files and pictures copied in a file manager, or dropped on a server's terminal, go
+/// there as a pasted picture does and their paths are pasted; anything else isn't sent (a
+/// paste says so, a drop asks where to upload it).
+#[test]
+fn copied_or_dropped_text_files_and_pictures_go_to_the_server_and_their_paths_are_pasted() {
+    let dir = std::env::temp_dir().join(format!("sshee-pasted-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("folder.md")).unwrap();
+    std::fs::write(dir.join("notes.md"), "# hi\n").unwrap();
+    std::fs::write(dir.join("План работ.txt"), "раз\n").unwrap();
+    std::fs::write(dir.join("shot.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    std::fs::File::create(dir.join("big.md")).unwrap().set_len(6 * 1024 * 1024).unwrap();
+    let mut w = in_tmux();
+    w.click("server-1");
+    w.feed(0, b"\x1b[?2004h");
+    let copied = |names: &[&str]| rune::ClipboardContent::new("").with_files(names.iter().map(|n| dir.join(n)));
+
+    // Two copied text files: both paths in one paste, the one with spaces quoted.
+    w.rt.update(|s, tx| s.paste(&copied(&["notes.md", "План работ.txt"]), tx));
+    w.settle();
+    assert_eq!(
+        w.written(0),
+        "\x1b[200~/home/deploy/.cache/ssheesh/files/pasted-1-notes.md '/home/deploy/.cache/ssheesh/files/pasted-2-План_работ.txt' \x1b[201~"
+    );
+
+    // Dropped: a picture goes the same way, with no question about where.
+    let [x, y, ..] = w.rect("term").unwrap();
+    w.rt.drop_files(vec![dir.join("shot.png")], Some((x + 100.0, y + 100.0)));
+    w.settle();
+    assert!(w.rt.state.upload.is_none(), "no upload question for a picture");
+    assert!(w.written(0).ends_with("\x1b[200~/home/deploy/.cache/ssheesh/pictures/pasted-1.png \x1b[201~"), "{:?}", w.written(0));
+
+    // Too big: said, and nothing sent.
+    let before = w.written(0);
+    w.rt.update(|s, tx| s.paste(&copied(&["big.md"]), tx));
+    w.settle();
+    assert_eq!(w.written(0), before);
+    assert!(w.rt.state.panes.values().any(|p| p.over.links.note.as_ref().is_some_and(|(n, _)| n.contains("big.md is over 5 MB"))));
+
+    // Dropped instead, it's uploaded as any big file is: the question asks where.
+    w.rt.drop_files(vec![dir.join("big.md")], Some((x + 100.0, y + 100.0)));
+    w.settle();
+    assert!(w.rt.state.upload.is_some(), "too big to paste, so it's uploaded");
+    w.click("upload-cancel");
+    // A JPEG called ".png" isn't a PNG: uploaded too, not sent as a picture.
+    std::fs::write(dir.join("photo.png"), b"\xff\xd8\xff\xe0 a JPEG").unwrap();
+    w.rt.drop_files(vec![dir.join("photo.png")], Some((x + 100.0, y + 100.0)));
+    w.settle();
+    assert!(w.rt.state.upload.is_some(), "a JPEG named .png is uploaded");
+    w.click("upload-cancel");
+
+    // A folder that happens to end in ".md" is no text file: a drop asks where to upload it.
+    w.rt.drop_files(vec![dir.join("folder.md")], Some((x + 100.0, y + 100.0)));
+    w.settle();
+    assert!(w.rt.state.upload.is_some(), "a folder is uploaded into a folder you pick");
+    assert_eq!(w.written(0), before);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

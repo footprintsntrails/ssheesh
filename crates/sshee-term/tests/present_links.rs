@@ -121,3 +121,14 @@ fn a_link_that_must_be_asked_about_asks_on_the_same_clicks() {
     assert!(sshee_term::links::ask_to_open("https://login.example").contains("https://login.example"));
     assert!(sshee_term::links::hidden_target_hint("https://login.example").contains("https://login.example"));
 }
+
+/// Claude Code's "[Image #3]", where the path SSHeesh pasted was: a link of its own, the
+/// number its target; the words around it stay plain, and a path beside it is still a path.
+#[test]
+fn an_agents_numbered_picture_is_a_link_to_what_was_pasted() {
+    let links = find_links("Look at [Image #3] and ~/notes.md, then [Image #12].");
+    let kinds: Vec<_> = links.iter().map(|l| (l.kind, l.target.as_str())).collect();
+    assert_eq!(kinds, [(LinkKind::Pasted, "3"), (LinkKind::Path, "~/notes.md"), (LinkKind::Pasted, "12")]);
+    assert_eq!(&"Look at [Image #3] and"[links[0].range.clone()], "[Image #3]");
+    assert!(find_links("[Image #] [Image #x] [image #2] Image #2").is_empty());
+}

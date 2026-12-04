@@ -20,6 +20,9 @@ pub enum LinkKind {
     Url,
     /// A file or folder on the terminal's machine, in the Files pane.
     Path,
+    /// A picture an agent numbered in place of the path SSHeesh pasted ("[Image #3]" in
+    /// Claude Code): `target` is the number, and the pane knows which file it is.
+    Pasted,
 }
 
 /// A link found in a line of text.
@@ -71,6 +74,16 @@ pub fn find_links(text: &str) -> Vec<TextLink> {
             link.range = i + link.range.start..i + link.range.end;
             out.push(link);
         }
+    }
+    // Brackets end words, so no path or web link overlaps one of these.
+    static PASTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[Image #([0-9]{1,6})\]").expect("pattern"));
+    let before = out.len();
+    for caps in PASTED.captures_iter(text) {
+        let whole = caps.get(0).expect("the match");
+        out.push(TextLink { range: whole.range(), kind: LinkKind::Pasted, target: caps[1].to_owned(), line: None, end_line: None });
+    }
+    if out.len() > before {
+        out.sort_by_key(|l| l.range.start);
     }
     out
 }

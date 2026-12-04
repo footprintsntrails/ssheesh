@@ -190,6 +190,7 @@ impl Edit {
                 }
             }),
             EditAsk::ShowFolder { path } => show_folder(&remote, &path),
+            EditAsk::ShowFile { path } => show_file(&remote, &path),
         }
     }
 }
@@ -212,6 +213,76 @@ fn show_folder(remote: &Remote, path: &Path) {
     }
 }
 
+/// The system's file manager on the folder `path` is in, with `path` selected (a download):
+/// Explorer's `/select`, Finder's `open -R`, and on Linux the file manager's own "show items"
+/// (`org.freedesktop.FileManager1`, Nautilus, Dolphin, Nemo, Caja…) or else the folder alone.
+fn show_file(remote: &Remote, path: &Path) {
+    if !path.exists() {
+        // Moved or deleted since: its folder, if that is still there.
+        if let Some(folder) = path.parent() {
+            show_folder(remote, folder);
+        }
+        return;
+    }
+    let started = if cfg!(target_os = "macos") {
+        std::process::Command::new("/usr/bin/open").arg("-R").arg(path).spawn().map(drop)
+    } else if cfg!(windows) {
+        explorer_select(path)
+    } else {
+        let (remote, path) = (remote.clone(), path.to_owned());
+        // dbus-send waits for the file manager's answer: not on the window's thread.
+        std::thread::spawn(move || {
+            let shown = std::process::Command::new("dbus-send")
+                .args(["--session", "--print-reply", "--dest=org.freedesktop.FileManager1", "--type=method_call", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems"])
+                .arg(format!("array:string:{}", file_uri(&path)))
+                .arg("string:")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            if !shown {
+                if let Some(folder) = path.parent() {
+                    show_folder(&remote, folder);
+                }
+            }
+        });
+        Ok(())
+    };
+    if let Err(e) = started {
+        remote.edit(EditReply::Failed { title: "Couldn't show the folder".into(), failure: failure(OpError::failed(format!("{}: {e}", path.display()))) });
+    }
+}
+
+/// `explorer.exe /select,"C:\…\file"`: Explorer reads its arguments itself, and only in this
+/// shape; the quotes keep a path with spaces or commas whole (a Windows path has no quotes).
+#[cfg(windows)]
+fn explorer_select(path: &Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", path.display())).spawn().map(drop)
+}
+
+#[cfg(not(windows))]
+fn explorer_select(_: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// A `file://` address for `path`, every byte but letters, digits, `-._~` and `/` escaped.
+fn file_uri(path: &Path) -> String {
+    #[cfg(unix)]
+    let bytes = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).to_vec();
+    #[cfg(not(unix))]
+    let bytes = path.to_string_lossy().into_owned().into_bytes();
+    let mut uri = String::from("file://");
+    for b in bytes {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            uri.push(b as char);
+        } else {
+            uri.push_str(&format!("%{b:02X}"));
+        }
+    }
+    uri
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,6 +299,11 @@ mod tests {
         assert!(c.lines.contains(&(DiffKind::Same, "a".into())) && c.lines.iter().any(|(k, _)| *k == DiffKind::Mine) && c.lines.iter().any(|(k, _)| *k == DiffKind::Theirs));
         let e = Editor { id: "zed".into(), name: "Zed".into(), program: "/usr/bin/zed".into(), args: vec!["{file}".into()], vscode_like: false };
         assert_eq!(command(&e), EditorCommand { program: "/usr/bin/zed".into(), args: vec!["{file}".into()] });
+    }
+
+    #[test]
+    fn a_file_shown_in_its_folder_is_named_by_an_escaped_address() {
+        assert_eq!(file_uri(Path::new("/home/dev/Downloads/отчёт 1#.txt")), "file:///home/dev/Downloads/%D0%BE%D1%82%D1%87%D1%91%D1%82%201%23.txt");
     }
 
     /// The whole path on this computer: a file opened (no editor started), a save to the copy

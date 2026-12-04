@@ -228,8 +228,10 @@ pub fn downloaded(label: &str, saved: &Result<Vec<String>, Failure>) -> Notice {
     match saved {
         Ok(at) => {
             let mut notice = Notice::new(Tone::Success, format!("Downloaded {label}"));
-            // "Show in folder": where they landed.
-            notice.folder = at.first().map(|first| std::path::PathBuf::from(paths::parent(&first.replace('\\', "/"))));
+            // "Show in folder": where they landed, the first selected. The path as this
+            // computer wrote it: Windows' Explorer doesn't know "C:/Users/…" and opened its
+            // own default folder instead.
+            notice.file = at.first().map(std::path::PathBuf::from);
             match at.as_slice() {
                 [] => notice,
                 [one] => notice.body(one.clone()),
@@ -623,9 +625,11 @@ mod tests {
 
         let one = downloaded("notes.md", &Ok(vec!["/home/dev/Downloads/notes.md".into()]));
         assert_eq!((one.title.as_str(), one.body.as_deref()), ("Downloaded notes.md", Some("/home/dev/Downloads/notes.md")));
-        assert_eq!(one.folder, Some(std::path::PathBuf::from("/home/dev/Downloads")), "Show in folder opens where it landed");
+        assert_eq!(one.file, Some(std::path::PathBuf::from("/home/dev/Downloads/notes.md")), "Show in folder shows the file where it landed");
         let two = downloaded("2 items", &Ok(vec!["C:\\Users\\dev\\Downloads\\a".into(), "C:\\Users\\dev\\Downloads\\b".into()]));
         assert_eq!(two.body.as_deref(), Some("C:/Users/dev/Downloads"));
+        // Explorer is given the path as Windows wrote it, backslashes and all.
+        assert_eq!(two.file, Some(std::path::PathBuf::from("C:\\Users\\dev\\Downloads\\a")));
         let stopped = Failure::new(FailureKind::Cancelled, "Cancelled.");
         assert_eq!(downloaded("notes.md", &Err(stopped.clone())), Notice::new(Tone::Info, "Download stopped").body("notes.md"));
         assert_eq!(downloaded("notes.md", &Err(denied.clone())).title, "Couldn't download notes.md");

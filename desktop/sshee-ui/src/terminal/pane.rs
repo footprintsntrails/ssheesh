@@ -885,11 +885,11 @@ impl TermPane {
         let text = pasted_text(content.text(), &uri_list(content, html), html);
         if text.is_empty() {
             if self.over.session.on_server {
-                // On this computer, not the server: a picture is sent there. A copied file was
-                // copied some time ago, maybe by another program, and isn't sent without a
-                // question (a drop asks).
+                // On this computer, not the server: a picture is sent there, and so are copied
+                // pictures and text files (.png, .txt, .md), into SSHeesh's own folder; any
+                // other copied file isn't sent without a question (a drop asks where).
                 if !content.files().is_empty() {
-                    self.say_for(sshee_app::prompts::FILE_PASTE, 4.0, tx);
+                    self.paste_files(content.files(), tx);
                 } else if let Some(picture) = content.image() {
                     self.send_picture(picture.png(), tx);
                 }
@@ -1104,7 +1104,11 @@ impl TermPane {
         let Some((line, col, _)) = self.cell_at(p.x, p.y) else { return };
         let over = self.view.borrow_mut().revealable_at(line, col);
         let modes = self.view.borrow().modes;
-        if modes.mouse == MouseProtocol::Any {
+        // Not while a button is down: the drag reports those moves, with the button. tmux
+        // before 3.5 names a release's button after the event before it: after a move "with
+        // no button" the release is of no button, and tmux drops it. OpenCode then saw only
+        // presses: no button of its worked, and presses in a row selected words.
+        if modes.mouse == MouseProtocol::Any && self.gesture == Gesture::None {
             self.mouse_report(line, col, MouseAction::Move(MouseButton::None), tx.mods(), tx);
         }
         // The link under the pointer is underlined (`links.rs`).
