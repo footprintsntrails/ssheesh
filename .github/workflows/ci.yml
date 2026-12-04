@@ -3,12 +3,26 @@ name: CI
 # SSHeesh 1.x on every push to main and every pull request: the shared crates, the app on Rune
 # in desktop/ (its window tests run without a screen) and clippy, on Linux, Windows and macOS.
 # Releases are built by release.yml from a tag.
+#
+# A push that changes only words (Markdown, docs/) runs nothing. On Windows the window's tests
+# (app/tests/window.rs, drawn by Windows' software renderer with no GPU, an app started per
+# test) and Tor's take 1 h 45 min of the 2 h; Linux and macOS run them on every push, and
+# Windows runs them too each Monday and when started by hand with "full".
 
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  schedule:
+    - cron: "0 3 * * 1"
   workflow_dispatch:
+    inputs:
+      full:
+        description: "Windows runs the window's and Tor's tests too"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -76,8 +90,18 @@ jobs:
         run: cargo test -p sshee-desktop
 
       - name: Test the app, its window without a screen
+        if: runner.os != 'Windows' || github.event_name == 'schedule' || inputs.full
         working-directory: desktop
         run: cargo test --workspace
+
+      # Everything but the window's and Tor's tests, which Linux and macOS run on every push.
+      - name: Test the app, without its window's and Tor's tests
+        if: runner.os == 'Windows' && github.event_name != 'schedule' && !inputs.full
+        working-directory: desktop
+        run: |
+          cargo test --workspace --lib --bins
+          cargo test -p ssheesh-preview --test agent
+          cargo test -p ssheesh-proto --test pixels --test replay
 
       - name: Clippy
         if: runner.os == 'Linux'
